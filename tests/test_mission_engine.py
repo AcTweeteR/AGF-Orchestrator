@@ -112,6 +112,7 @@ def test_plan_mission_allowed_paths_never_widens_scope(tmp_path: Path) -> None:
     assert all(p == "src/app.py" for t in tasks2 for p in t.allowed_paths)
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS Seatbelt even without tests")
 def test_mission_without_test_files_exits_verifying_with_missing_independent_review(
     tmp_path: Path,
 ) -> None:

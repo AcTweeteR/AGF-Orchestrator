@@ -27,7 +27,7 @@ def test_select_parallel_batch_respects_deps_and_disjoint_paths(tmp_path: Path) 
 def test_run_parallel_worktree_batch_in_real_git_repo(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
-    subprocess.run(["git", "-C", str(repo), "init"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "init", "-b", "main"], check=True, capture_output=True)
     subprocess.run(["git", "-C", str(repo), "config", "user.email", "agf@test.local"], check=True)
     subprocess.run(["git", "-C", str(repo), "config", "user.name", "AGF"], check=True)
     (repo / "README.md").write_text("init\n", encoding="utf-8")
