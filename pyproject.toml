@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agf-orchestrator"
-version = "0.1.0"
+version = "3.0.0"
 description = "Provider-neutral governance and orchestration runtime for autonomous software-development agents"
 readme = "README.md"
 license = { file = "LICENSE" }

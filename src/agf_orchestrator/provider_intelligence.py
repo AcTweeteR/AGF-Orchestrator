@@ -70,8 +70,7 @@ def is_codex_to_local_owner_rotation(
         getattr(previous, "decision_domain", None) != "architect"
         or getattr(proposed, "decision_domain", None) != "architect"
         or previous.provider_interfaces != (("provider-codex", "codex"),)
-        or proposed.provider_interfaces
-        != (("provider-omniroute-local", "omniroute-local"),)
+        or proposed.provider_interfaces != (("provider-omniroute-local", "omniroute-local"),)
         or len(previous.candidates) != 1
         or len(proposed.candidates) != 1
     ):
@@ -85,8 +84,10 @@ def is_codex_to_local_owner_rotation(
         and new.observed_at > old.observed_at
         and proposed.observed_at > previous.observed_at
         and previous.project_id == proposed.project_id
-        and proposed.policy_generation in {
-            previous.policy_generation, previous.policy_generation + 1,
+        and proposed.policy_generation
+        in {
+            previous.policy_generation,
+            previous.policy_generation + 1,
         }
         and previous.constitution_id == proposed.constitution_id
         and previous.constitution_record_hash == proposed.constitution_record_hash
@@ -142,17 +143,15 @@ def _parse_scoped_gate_evidence(value: object) -> tuple[tuple[Any, ...], ...]:
             (
                 provider_id,
                 profile_sha256,
-                tuple(
-                    tuple(fact) if isinstance(fact, (tuple, list)) else fact
-                    for fact in facts
-                ),
+                tuple(tuple(fact) if isinstance(fact, (tuple, list)) else fact for fact in facts),
             )
         )
     return tuple(parsed)
 
 
 def _validate_architect_gate_evidence(
-    gate_evidence: dict[str, str], gates: SelectionGates,
+    gate_evidence: dict[str, str],
+    gates: SelectionGates,
     interfaces: tuple[tuple[str, str], ...],
 ) -> None:
     # Local evidence cannot be mixed with another interface to borrow its
@@ -162,7 +161,8 @@ def _validate_architect_gate_evidence(
         raise ProviderIntelligenceError("local Architect interface identity is invalid")
     privacy_prefix = (
         "omniroute-loopback-only-v1;read-only-canary;"
-        if local else "codex-safe-environment-v1;read-only-canary;"
+        if local
+        else "codex-safe-environment-v1;read-only-canary;"
     )
     if not gate_evidence["policy_eligible"].startswith("active-policy:"):
         raise ProviderIntelligenceError("policy gate evidence is not authority-bound")
@@ -370,10 +370,14 @@ class ProviderIntelligenceState:
             raise ProviderIntelligenceError("provider intelligence binding is invalid")
         if target_sha is not None and self.target_sha != target_sha:
             raise ProviderIntelligenceError("provider intelligence target SHA is stale")
-        if not self.requirements or any(
-            not isinstance(item, str) or not item.strip() or len(item) > 128
-            for item in self.requirements
-        ) or len(set(self.requirements)) != len(self.requirements):
+        if (
+            not self.requirements
+            or any(
+                not isinstance(item, str) or not item.strip() or len(item) > 128
+                for item in self.requirements
+            )
+            or len(set(self.requirements)) != len(self.requirements)
+        ):
             raise ProviderIntelligenceError("provider requirements are invalid")
         if self.decision_domain == "architect" and self.requirements != ARCHITECT_REQUIREMENTS:
             raise ProviderIntelligenceError("Architect requirements are not canonical")
@@ -399,8 +403,12 @@ class ProviderIntelligenceState:
                 "Architect state cannot contain candidate-scoped gate evidence"
             )
         for name in (
-            "policy_eligible", "privacy_eligible", "independence_eligible",
-            "budget_eligible", "health_eligible", "empirical_evidence_eligible",
+            "policy_eligible",
+            "privacy_eligible",
+            "independence_eligible",
+            "budget_eligible",
+            "health_eligible",
+            "empirical_evidence_eligible",
         ):
             value = getattr(self.gates, name)
             if value is not None and type(value) is not bool:
@@ -430,9 +438,14 @@ class ProviderIntelligenceState:
             _validate_gate_pairs(
                 facts,
                 {
-                    "policy_eligible", "privacy_eligible", "network_eligible",
-                    "authentication_eligible", "health_eligible", "budget_eligible",
-                    "empirical_evidence_eligible", "independence_eligible",
+                    "policy_eligible",
+                    "privacy_eligible",
+                    "network_eligible",
+                    "authentication_eligible",
+                    "health_eligible",
+                    "budget_eligible",
+                    "empirical_evidence_eligible",
+                    "independence_eligible",
                 },
                 "provider-scoped gate evidence",
             )
@@ -462,13 +475,13 @@ class ProviderIntelligenceState:
         if now is not None and _utc_timestamp(now) >= expires_at:
             raise ProviderIntelligenceError("provider intelligence evidence is stale")
         evidence_bundle = {
-                "requirements_hash": self.requirements_hash,
-                "candidates": [candidate.profile.profile_sha256 for candidate in self.candidates],
-                "provider_interfaces": [list(item) for item in self.provider_interfaces],
-                "gate_evidence": [list(item) for item in self.gate_evidence],
-                "gates": self.to_dict()["gates"],
-                "policy_generation": self.policy_generation,
-                "target_sha": self.target_sha,
+            "requirements_hash": self.requirements_hash,
+            "candidates": [candidate.profile.profile_sha256 for candidate in self.candidates],
+            "provider_interfaces": [list(item) for item in self.provider_interfaces],
+            "gate_evidence": [list(item) for item in self.gate_evidence],
+            "gates": self.to_dict()["gates"],
+            "policy_generation": self.policy_generation,
+            "target_sha": self.target_sha,
         }
         if self.provider_gate_evidence:
             evidence_bundle["provider_gate_evidence"] = [
@@ -481,8 +494,7 @@ class ProviderIntelligenceState:
         if self.provider_gate_evidence_by_candidate:
             evidence_bundle["provider_gate_evidence_by_candidate"] = [
                 [provider_id, profile_sha256, [list(fact) for fact in facts]]
-                for provider_id, profile_sha256, facts
-                in self.provider_gate_evidence_by_candidate
+                for provider_id, profile_sha256, facts in self.provider_gate_evidence_by_candidate
             ]
         if self.decision_domain != "architect":
             evidence_bundle["decision_domain"] = self.decision_domain
@@ -587,7 +599,9 @@ def state_from_dict(payload: dict[str, Any]) -> ProviderIntelligenceState:
         "signature",
     }
     optional = {
-        "provider_gate_evidence", "decision_domain", "provider_security_posture",
+        "provider_gate_evidence",
+        "decision_domain",
+        "provider_security_posture",
         "provider_gate_evidence_by_candidate",
     }
     if not set(payload).issubset(required | optional) or not required.issubset(payload):
@@ -641,9 +655,7 @@ def state_from_dict(payload: dict[str, Any]) -> ProviderIntelligenceState:
             tuple(tuple(item) for item in payload.get("provider_gate_evidence", ())),
             payload.get("decision_domain", "architect"),
             parse_security_posture(payload.get("provider_security_posture", ())),
-            _parse_scoped_gate_evidence(
-                payload.get("provider_gate_evidence_by_candidate", ())
-            ),
+            _parse_scoped_gate_evidence(payload.get("provider_gate_evidence_by_candidate", ())),
         )
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise ProviderIntelligenceError("provider intelligence state schema is invalid") from exc
@@ -682,26 +694,24 @@ def build_state(
     requirements = tuple(requirements or ARCHITECT_REQUIREMENTS)
     requirements_hash = _hash(list(requirements))
     evidence_bundle = {
-            "requirements_hash": requirements_hash,
-            "candidates": [candidate.profile.profile_sha256 for candidate in candidates],
-            "provider_interfaces": [list(item) for item in provider_interfaces],
-            "gate_evidence": [list(item) for item in gate_evidence],
-            "gates": {
-                "policy_eligible": gates.policy_eligible,
-                "privacy_eligible": gates.privacy_eligible,
-                "independence_eligible": gates.independence_eligible,
-                "budget_eligible": gates.budget_eligible,
-                "health_eligible": gates.health_eligible,
-                "empirical_evidence_eligible": gates.empirical_evidence_eligible,
-                "allow_fallback": gates.allow_fallback,
-            },
-            "policy_generation": policy_generation,
-            "target_sha": target_sha,
+        "requirements_hash": requirements_hash,
+        "candidates": [candidate.profile.profile_sha256 for candidate in candidates],
+        "provider_interfaces": [list(item) for item in provider_interfaces],
+        "gate_evidence": [list(item) for item in gate_evidence],
+        "gates": {
+            "policy_eligible": gates.policy_eligible,
+            "privacy_eligible": gates.privacy_eligible,
+            "independence_eligible": gates.independence_eligible,
+            "budget_eligible": gates.budget_eligible,
+            "health_eligible": gates.health_eligible,
+            "empirical_evidence_eligible": gates.empirical_evidence_eligible,
+            "allow_fallback": gates.allow_fallback,
+        },
+        "policy_generation": policy_generation,
+        "target_sha": target_sha,
     }
     if provider_gate_evidence:
-        evidence_bundle["provider_gate_evidence"] = [
-            list(item) for item in provider_gate_evidence
-        ]
+        evidence_bundle["provider_gate_evidence"] = [list(item) for item in provider_gate_evidence]
     if provider_security_posture:
         evidence_bundle["provider_security_posture"] = [
             list(item) for item in provider_security_posture
@@ -742,6 +752,10 @@ def build_state(
     return ProviderIntelligenceState(
         **{**unsigned.__dict__, "state_sha256": _hash(unsigned._unsigned())}
     )
+
+
+def _now() -> str:
+    return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 class ProviderIntelligenceStore:
@@ -840,11 +854,7 @@ class ProviderIntelligenceStore:
             and state.decision_domain != self.expected_decision_domain
         ):
             raise ProviderIntelligenceError("provider intelligence decision domain differs")
-        now = (
-            None
-            if allow_expired
-            else datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-        )
+        now = None if allow_expired else _now()
         state.validate(now=now)
         self._verify_signature(state)
         # Once the generation selector is installed, provider evidence must
@@ -856,9 +866,13 @@ class ProviderIntelligenceStore:
             context = AuthorityContext.resolve_runtime(state.project_id, self.root)
         except AuthorityContextError as exc:
             raise ProviderIntelligenceError("provider authority context is invalid") from exc
-        if not allow_stale_authority and context is not None and (
-            context.generation_number != state.policy_generation
-            or context.constitution_hash != state.constitution_record_hash
+        if (
+            not allow_stale_authority
+            and context is not None
+            and (
+                context.generation_number != state.policy_generation
+                or context.constitution_hash != state.constitution_record_hash
+            )
         ):
             raise ProviderIntelligenceError("provider evidence is bound to stale authority")
         return state
@@ -871,7 +885,7 @@ class ProviderIntelligenceStore:
             and state.decision_domain != self.expected_decision_domain
         ):
             raise ProviderIntelligenceError("provider intelligence decision domain differs")
-        now = datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        now = _now()
         state.validate(now=now)
         self._ensure_safe_path()
         with project_lock(self.root, state.project_id, "provider-intelligence-save", timeout=5.0):
@@ -898,12 +912,10 @@ class ProviderIntelligenceStore:
                     for item in existing.candidates
                 ]
                 state_ids = [
-                    (item.profile.provider_id, item.profile.profile_id)
-                    for item in state.candidates
+                    (item.profile.provider_id, item.profile.profile_id) for item in state.candidates
                 ]
-                if (
-                    len(set(existing_ids)) != len(existing_ids)
-                    or len(set(state_ids)) != len(state_ids)
+                if len(set(existing_ids)) != len(existing_ids) or len(set(state_ids)) != len(
+                    state_ids
                 ):
                     raise ProviderIntelligenceError(
                         "provider intelligence profile identities are duplicated"
@@ -916,19 +928,17 @@ class ProviderIntelligenceStore:
                     identity: item.profile.profile_version
                     for identity, item in zip(state_ids, state.candidates)
                 }
-                profiles_advanced = (
-                    set(existing_profiles) == set(state_profiles)
-                    and all(
-                        state_profiles[key] > existing_profiles[key]
-                        for key in existing_profiles
-                    )
+                profiles_advanced = set(existing_profiles) == set(state_profiles) and all(
+                    state_profiles[key] > existing_profiles[key] for key in existing_profiles
                 )
                 explicit_renewal = (
                     allow_renewal
                     and existing.project_id == state.project_id
                     and existing.target_sha == state.target_sha
-                    and state.policy_generation in {
-                        existing.policy_generation, existing.policy_generation + 1,
+                    and state.policy_generation
+                    in {
+                        existing.policy_generation,
+                        existing.policy_generation + 1,
                     }
                     and existing.constitution_id == state.constitution_id
                     and existing.constitution_record_hash == state.constitution_record_hash
@@ -943,17 +953,21 @@ class ProviderIntelligenceStore:
                     _atomic_write(self.path, state.to_dict())
                     return
                 if (
-                    existing.project_id == state.project_id
-                    and existing.policy_generation <= state.policy_generation
-                    and existing.expires_at is not None
-                    and state.observed_at >= existing.expires_at
-                    and profiles_advanced
-                ) or (
-                    existing.project_id == state.project_id
-                    and existing.target_sha != state.target_sha
-                    and existing.policy_generation <= state.policy_generation
-                    and profiles_advanced
-                ) or explicit_renewal:
+                    (
+                        existing.project_id == state.project_id
+                        and existing.policy_generation <= state.policy_generation
+                        and existing.expires_at is not None
+                        and state.observed_at >= existing.expires_at
+                        and profiles_advanced
+                    )
+                    or (
+                        existing.project_id == state.project_id
+                        and existing.target_sha != state.target_sha
+                        and existing.policy_generation <= state.policy_generation
+                        and profiles_advanced
+                    )
+                    or explicit_renewal
+                ):
                     _atomic_write(self.path, state.to_dict())
                     return
                 raise ProviderIntelligenceError(
