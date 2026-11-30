@@ -308,6 +308,19 @@ class AutonomousMissionEngine:
         self.context_manager = AdaptiveContextManager()
         self.policy_guard = PolicyIntegrityGuard()
 
+    def _excluded_mission_providers(self, mission: Mission) -> set[str]:
+        authorized = set(mission.authorized_agents)
+        return {
+            candidate.provider_id
+            for candidate in self.router.candidates
+            if candidate.adapter not in authorized and candidate.provider_id not in authorized
+        }
+
+    def _assert_mission_branch(self, repo: Path, branch: str) -> None:
+        current = self._git_review_output(repo, "symbolic-ref", "--quiet", "HEAD").decode().strip()
+        if current != f"refs/heads/{branch.removeprefix('refs/heads/')}":
+            raise SecurityViolationError("the checked-out branch differs from the mission branch")
+
     def plan_mission(self, mission_id: str) -> list[MissionTask]:
         """Decompose a natural-language mission objective into a structured task DAG."""
         with self.store.mission_lock(mission_id) as locked:
@@ -384,6 +397,7 @@ class AutonomousMissionEngine:
             tier=TaskTier.TIER_2,
             require_tools=False,
             private_repo=private_repo,
+            exclude_providers=self._excluded_mission_providers(mission),
             task_type="greenfield_code",
             manual_provider_id=mission.metadata.get("preferred_provider")
             if mission.metadata.get("preferred_provider") not in ("", "auto", "Auto", None)
@@ -1001,6 +1015,28 @@ class AutonomousMissionEngine:
                 0,
                 (),
             )
+        blocked = None
+        if mission.risk_policy.strip().casefold() == "critical":
+            blocked = "critical execution requires owner authorization"
+        elif not mission.authorized_agents:
+            blocked = "mission has no authorized agents"
+        else:
+            try:
+                self._assert_mission_branch(repo_root, mission.branch)
+            except (ValueError, OSError, subprocess.SubprocessError, SecurityViolationError):
+                blocked = "mission branch must be checked out before autonomous execution"
+        if blocked:
+            self.store.transition(mission_id, MissionStatus.HUMAN_REQUIRED, reason=blocked)
+            tasks = self.store.list_tasks(mission_id)
+            return EngineRunReport(
+                mission_id,
+                MissionStatus.HUMAN_REQUIRED.value,
+                sum(t.status == MissionTaskStatus.COMPLETE for t in tasks),
+                len(tasks),
+                0,
+                0,
+                (),
+            )
         if not self.store.list_tasks(mission_id):
             self._plan_mission_locked(mission_id)
             mission = self.store.get_mission(mission_id)
@@ -1110,7 +1146,7 @@ class AutonomousMissionEngine:
                     file_count=max(1, len(task.allowed_paths)),
                 )
                 task_type = infer_task_type(task.title, task.description, task.allowed_paths)
-                excluded: set[str] = set()
+                excluded = self._excluded_mission_providers(mission)
                 provider_attempts: dict[str, int] = {}
                 feedback = ""
                 last_error_summary = ""
@@ -1293,6 +1329,7 @@ class AutonomousMissionEngine:
                                     current_tier=tier,
                                     failed_provider_id=candidate.provider_id,
                                     private_repo=private_repo,
+                                    exclude_providers=excluded,
                                 )
                                 if escalated.selected is not None:
                                     tier = escalated.tier
@@ -1400,7 +1437,8 @@ class AutonomousMissionEngine:
                 }
 
             worktrees_created = {
-                task.task_id: self._new_task_checkout(repo_root, mission_id) for task in batch
+                task.task_id: self._new_task_checkout(repo_root, mission_id, branch=mission.branch)
+                for task in batch
             }
             if use_worktrees:
                 with ThreadPoolExecutor(max_workers=effective_workers) as pool:
@@ -1443,6 +1481,7 @@ class AutonomousMissionEngine:
                                 wt_info,
                                 task.allowed_paths,
                                 f"agf({mission_id}): {task.task_id} - {task.title}",
+                                branch=mission.branch,
                             )
                         except (
                             OSError,
@@ -1671,7 +1710,9 @@ class AutonomousMissionEngine:
             commits_created=tuple(commits),
         )
 
-    def _new_task_checkout(self, repo: Path, mission_id: str) -> Path:
+    def _new_task_checkout(self, repo: Path, mission_id: str, *, branch: str | None = None) -> Path:
+        if branch is not None:
+            self._assert_mission_branch(repo, branch)
         root = repo / ".agf-worktrees" / mission_id
         if root.is_symlink() or root.parent.is_symlink():
             raise SecurityViolationError("worktree location contains a symlink")
@@ -1690,7 +1731,13 @@ class AutonomousMissionEngine:
             checkout.parent.rmdir()
 
     def _reconcile_task_checkout(
-        self, repo: Path, checkout: Path, paths: tuple[str, ...], message: str
+        self,
+        repo: Path,
+        checkout: Path,
+        paths: tuple[str, ...],
+        message: str,
+        *,
+        branch: str | None = None,
     ) -> str | None:
         if not paths:
             raise SecurityViolationError("task has no authorized file scope")
@@ -1705,6 +1752,8 @@ class AutonomousMissionEngine:
         )
         if not patch:
             return None
+        if branch is not None:
+            self._assert_mission_branch(repo, branch)
         applied = subprocess.run(
             ["git", "-C", str(repo), "apply", "--index", "--binary", "-"],
             input=patch,
@@ -1809,7 +1858,9 @@ class AutonomousMissionEngine:
             for ev in self.store.list_evidence(mission.mission_id)
             if ev.kind == "implementation_provider"
         ]
-        excluded = {item["provider"] for item in implementations}
+        excluded = {
+            item["provider"] for item in implementations
+        } | self._excluded_mission_providers(mission)
 
         def family(model: str) -> str:
             return re.sub(
@@ -2206,6 +2257,7 @@ class AutonomousMissionEngine:
             }
             snapshot = None
             try:
+                self._assert_mission_branch(repo, mission.branch)
                 snapshot = self._review_snapshot(repo, base, paths)
                 phase(3, True, "complete mission diff is within the authorized scope")
             except (OSError, ValueError, SecurityViolationError, subprocess.SubprocessError) as exc:
@@ -2264,7 +2316,7 @@ class AutonomousMissionEngine:
             else:
                 test_checkout = None
                 try:
-                    test_checkout = self._new_task_checkout(repo, mid)
+                    test_checkout = self._new_task_checkout(repo, mid, branch=mission.branch)
                     ok_tests, output = self._run_tests(test_checkout, allow_no_tests=not has_tests)
                 except (
                     OSError,
@@ -2328,6 +2380,7 @@ class AutonomousMissionEngine:
                 and final_criteria
             ):
                 try:
+                    self._assert_mission_branch(repo, mission.branch)
                     if self._review_snapshot(repo, base, paths) == snapshot:
                         return True, output
                 except (OSError, ValueError, SecurityViolationError, subprocess.SubprocessError):
@@ -2361,7 +2414,7 @@ class AutonomousMissionEngine:
             decision = self.router.select(
                 tier=TaskTier.TIER_2,
                 private_repo=bool(mission.metadata.get("private_repo", True)),
-                exclude_providers=attempted_repairs,
+                exclude_providers=attempted_repairs | self._excluded_mission_providers(mission),
             )
             candidate = decision.selected
             # Preserve assertions in existing tests during automatic correction.
@@ -2399,7 +2452,7 @@ class AutonomousMissionEngine:
                 )
                 repair_checkout = None
                 try:
-                    repair_checkout = self._new_task_checkout(repo, mid)
+                    repair_checkout = self._new_task_checkout(repo, mid, branch=mission.branch)
                     amended, note = self._invoke_candidate(
                         candidate,
                         repair,
@@ -2413,6 +2466,7 @@ class AutonomousMissionEngine:
                             repair_checkout,
                             correction_paths,
                             f"fix({mid}): correction after binding review",
+                            branch=mission.branch,
                         )
                 except (
                     ValueError,

@@ -11,6 +11,13 @@ from pathlib import Path
 import pytest
 
 from agf_orchestrator.adapters.opencode import OpenCodeAdapter
+from agf_orchestrator.security_guard import SecurityViolationError, run_sandboxed_subprocess
+
+
+def test_no_subprocess_runs_without_an_isolation_backend(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(Path, "is_file", lambda self: False)
+    with pytest.raises(SecurityViolationError, match="isolation unavailable"):
+        run_sandboxed_subprocess(["must-not-be-executed"], cwd=tmp_path, env={}, timeout=1)
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS Seatbelt")
@@ -47,6 +54,7 @@ def test_opencode_seatbelt_blocks_decoy_read_and_outside_write(tmp_path: Path) -
     assert res.final_message == "sandbox_blocked_ok"
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="executes a fixture CLI under macOS Seatbelt")
 def test_opencode_detects_json_429_error_and_retry_after_ms(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()

@@ -22,7 +22,7 @@ from agf_orchestrator.model_router import ModelRouter, ProviderCandidate
 
 def _init_repo(repo: Path) -> None:
     repo.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["git", "-C", str(repo), "init"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "init", "-b", "main"], check=True, capture_output=True)
     subprocess.run(["git", "-C", str(repo), "config", "user.email", "sup@agf.local"], check=True)
     subprocess.run(["git", "-C", str(repo), "config", "user.name", "AGF Sup"], check=True)
     (repo / "app.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
@@ -35,6 +35,31 @@ def _init_repo(repo: Path) -> None:
     subprocess.run(
         ["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True
     )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"risk_policy": "critical"},
+        {"authorized_agents": []},
+        {"branch": "different-branch"},
+    ],
+)
+def test_execution_preflight_blocks_before_provider_and_repository_changes(
+    tmp_path, options
+) -> None:
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    before = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"])
+    store = MissionStore(tmp_path / "state")
+    mission = store.create_mission(objective="Document add", repository=str(repo), **options)
+    store.upsert_task(mission.mission_id, task_id="test", title="Test", allowed_paths=("app.py",))
+    router = ModelRouter(store.state_dir, candidates=[])
+    result = AutonomousMissionEngine(store, router).run_mission(mission.mission_id)
+    assert result.final_status == "HUMAN_REQUIRED"
+    assert not store.list_evidence(mission.mission_id)
+    assert subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"]) == before
+    assert not (repo / ".agf-worktrees").exists()
 
 
 def test_duplicate_supervisor_blocked_by_flock(tmp_path: Path) -> None:
@@ -75,6 +100,7 @@ def test_supervisor_leaves_active_plan_to_its_planner(
     assert store.get_mission(mission.mission_id).status == MissionStatus.READY
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="executes project tests under macOS Seatbelt")
 def test_sigkill_crash_and_dirty_worktree_auto_recovered(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"
     repo = tmp_path / "repo"
@@ -129,6 +155,7 @@ def test_sigkill_crash_and_dirty_worktree_auto_recovered(tmp_path: Path) -> None
     assert "def add(a, b):" in (repo / "app.py").read_text(encoding="utf-8")
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="executes project tests under macOS Seatbelt")
 def test_controlled_fault_injection_outage_invalid_json_and_failing_test(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"
     repo = tmp_path / "repo"

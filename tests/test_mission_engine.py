@@ -6,7 +6,10 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 from agf_orchestrator.mission_engine import AutonomousMissionEngine
 from agf_orchestrator.mission_models import MissionStatus
@@ -16,7 +19,7 @@ from agf_orchestrator.model_router import ModelRouter
 
 def _init_repo(repo: Path) -> None:
     repo.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["git", "-C", str(repo), "init"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "init", "-b", "main"], check=True, capture_output=True)
     subprocess.run(["git", "-C", str(repo), "config", "user.email", "eng@agf.local"], check=True)
     subprocess.run(["git", "-C", str(repo), "config", "user.name", "AGF Engine"], check=True)
     (repo / "README.md").write_text("init\n", encoding="utf-8")
@@ -26,6 +29,7 @@ def _init_repo(repo: Path) -> None:
     )
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="executes project tests under macOS Seatbelt")
 def test_autonomous_mission_engine_runs_tasks_commits_and_verifies(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     _init_repo(repo)

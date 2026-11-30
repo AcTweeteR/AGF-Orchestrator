@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
+
+import pytest
 
 from agf_orchestrator.mission_engine import AutonomousMissionEngine
 from agf_orchestrator.mission_models import MissionTask
@@ -15,7 +18,7 @@ from agf_orchestrator.model_router import ModelRouter, ProviderCandidate
 
 def _init_repo(repo: Path) -> None:
     repo.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["git", "-C", str(repo), "init"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "init", "-b", "main"], check=True, capture_output=True)
     subprocess.run(["git", "-C", str(repo), "config", "user.email", "par@agf.local"], check=True)
     subprocess.run(["git", "-C", str(repo), "config", "user.name", "AGF Par"], check=True)
     (repo / "base.py").write_text("BASE = 1\n", encoding="utf-8")
@@ -30,6 +33,7 @@ def _init_repo(repo: Path) -> None:
     )
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="executes project tests under macOS Seatbelt")
 def test_real_parallel_worktree_execution_overlapping_timestamps(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"
     repo = tmp_path / "repo"

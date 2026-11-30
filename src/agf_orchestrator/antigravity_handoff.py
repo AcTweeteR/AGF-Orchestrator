@@ -48,6 +48,7 @@ def build_antigravity_goal_prompt(store: MissionStore, mission_id: str) -> str:
         *([f"- {c}" for c in mission.acceptance_criteria] or ["- All relevant tests pass"]),
         "",
         f"Latest checkpoint: {cp.checkpoint_id if cp else 'none'} "
+        f""
         f"(HEAD: {cp.git_head_sha if cp else 'unknown'})",
         (
             'When finished, export a JSON result file with `mission_id`, '

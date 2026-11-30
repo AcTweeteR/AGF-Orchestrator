@@ -39,6 +39,7 @@ ALLOWED_MISSION_TRANSITIONS: dict[MissionStatus, frozenset[MissionStatus]] = {
         {
             MissionStatus.PLANNING,
             MissionStatus.READY,
+            MissionStatus.HUMAN_REQUIRED,
             MissionStatus.HANDOFF_REQUIRED,
             MissionStatus.PAUSED,
             MissionStatus.CANCELLED,
@@ -154,6 +155,7 @@ ALLOWED_MISSION_TRANSITIONS: dict[MissionStatus, frozenset[MissionStatus]] = {
             MissionStatus.READY,
             MissionStatus.RUNNING,
             MissionStatus.VERIFYING,
+            MissionStatus.HUMAN_REQUIRED,
             MissionStatus.CANCELLED,
             MissionStatus.FAILED,
         }

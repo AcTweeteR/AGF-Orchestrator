@@ -788,15 +788,17 @@ class ModelRouter:
         require_tools: bool = False,
         min_context: int = 8192,
         private_repo: bool = True,
+        exclude_providers: set[str] | None = None,
     ) -> RoutingDecision:
         """Escalate to a higher-tier or alternative provider after model failure."""
         next_tier = TaskTier(min(int(TaskTier.TIER_4), int(current_tier) + 1))
+        excluded = {failed_provider_id} | (exclude_providers or set())
         decision = self.select(
             tier=next_tier,
             require_tools=require_tools,
             min_context=min_context,
             private_repo=private_repo,
-            exclude_providers={failed_provider_id},
+            exclude_providers=excluded,
         )
         if decision.selected is not None:
             return decision
@@ -805,7 +807,7 @@ class ModelRouter:
             require_tools=require_tools,
             min_context=min_context,
             private_repo=private_repo,
-            exclude_providers={failed_provider_id},
+            exclude_providers=excluded,
         )
 
     def verify_providers_functional(self) -> list[dict[str, Any]]:

@@ -331,10 +331,8 @@ def run_sandboxed_subprocess(
             loopback_only=loopback_only,
         )
         full_cmd = [str(sandbox_exec), "-p", profile, *cmd]
-    elif os.uname().sysname == "Darwin" or loopback_only:
-        raise SecurityViolationError("macOS /usr/bin/sandbox-exec unavailable (fail-closed)")
     else:
-        full_cmd = cmd
+        raise SecurityViolationError("required subprocess isolation unavailable (fail-closed)")
     return subprocess.run(
         full_cmd,
         cwd=cwd,
