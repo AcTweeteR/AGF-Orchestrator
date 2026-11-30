@@ -6,6 +6,7 @@ import fcntl
 import json
 import re
 import sqlite3
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -26,6 +27,7 @@ from .repo_inventory import extract_verifiable_criteria
 SCHEMA_VERSION = 1
 
 ACTIVE_WORKER_STATUSES = frozenset({"STARTING", "RUNNING", "WAITING", "VERIFYING"})
+MISSION_BRANCH_BLOCK = "mission branch must be checked out before autonomous execution"
 
 _SECRET_PATTERNS = (
     re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-/+]{8,}"),
@@ -73,8 +75,18 @@ class MissionStore:
         self.db_path = self.state_dir / "missions.sqlite3"
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=15.0)
+    def _connect(self, *, create: bool = False) -> sqlite3.Connection:
+        mode = "rwc" if create else "rw"
+        uri = f"{self.db_path.as_uri()}?mode={mode}"
+        for delay in (0.05, 0.15, None):
+            try:
+                conn = sqlite3.connect(uri, uri=True, timeout=15.0)
+                break
+            except sqlite3.OperationalError as exc:
+                code = getattr(exc, "sqlite_errorcode", 0)
+                if delay is None or (code & 0xFF) != sqlite3.SQLITE_CANTOPEN:
+                    raise
+                time.sleep(delay)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
@@ -83,7 +95,7 @@ class MissionStore:
         return conn
 
     def _init_db(self) -> None:
-        with self._connect() as conn:
+        with self._connect(create=True) as conn:
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -796,6 +808,56 @@ class MissionStore:
                 ),
             )
         return self.get_mission(mission_id)
+
+    def human_required_reason(self, mission_id: str) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                """SELECT reason FROM mission_transitions
+                   WHERE mission_id = ? AND to_status = 'HUMAN_REQUIRED'
+                   ORDER BY id DESC LIMIT 1""",
+                (mission_id,),
+            ).fetchone()
+        return row["reason"] if row else None
+
+    def _unstarted_branch_block(self, conn: sqlite3.Connection, mission_id: str) -> bool:
+        return conn.execute(
+            """SELECT 1 FROM missions AS m
+               JOIN mission_transitions AS t ON t.id = (
+                   SELECT id FROM mission_transitions
+                   WHERE mission_id = m.mission_id ORDER BY id DESC LIMIT 1
+               )
+               WHERE m.mission_id = ? AND m.status = 'HUMAN_REQUIRED'
+               AND t.from_status = 'CREATED' AND t.to_status = 'HUMAN_REQUIRED' AND t.reason = ?
+               AND NOT EXISTS (SELECT 1 FROM mission_tasks WHERE mission_id = m.mission_id)
+               AND NOT EXISTS (SELECT 1 FROM mission_checkpoints WHERE mission_id = m.mission_id)
+               AND NOT EXISTS (SELECT 1 FROM mission_evidence WHERE mission_id = m.mission_id)""",
+            (mission_id, MISSION_BRANCH_BLOCK),
+        ).fetchone() is not None
+
+    def can_retarget_branch_block(self, mission_id: str) -> bool:
+        with self._connect() as conn:
+            return self._unstarted_branch_block(conn, mission_id)
+
+    def retarget_branch_block(self, mission_id: str, branch: str) -> None:
+        """Record an owner's new target only for a mission blocked before planning."""
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not self._unstarted_branch_block(conn, mission_id):
+                raise MissionStoreError("the target branch can only be changed before planning")
+            previous = conn.execute(
+                "SELECT branch FROM missions WHERE mission_id = ?", (mission_id,),
+            ).fetchone()["branch"]
+            now = _utc_now()
+            conn.execute(
+                "UPDATE missions SET branch = ?, updated_at = ? WHERE mission_id = ?",
+                (branch, now, mission_id),
+            )
+            event = json.dumps({"from": previous, "to": branch, "actor": "user"})
+            conn.execute(
+                """INSERT INTO mission_events (mission_id, event_type, payload_json, created_at)
+                   VALUES (?, ?, ?, ?)""",
+                (mission_id, "BRANCH_CONFIRMED", event, now),
+            )
 
     @staticmethod
     def _insert_plan_tasks(conn: sqlite3.Connection, mid: str, tasks: list[dict[str, Any]]) -> None:

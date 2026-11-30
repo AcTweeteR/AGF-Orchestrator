@@ -29,7 +29,7 @@ from .adapters.opencode import OpenCodeAdapter
 from .atomic_io import file_lock
 from .context_manager import AdaptiveContextManager
 from .mission_models import Mission, MissionStatus, MissionTask, MissionTaskStatus
-from .mission_store import MissionStore, MissionStoreError, redact_secrets
+from .mission_store import MISSION_BRANCH_BLOCK, MissionStore, MissionStoreError, redact_secrets
 from .model_gateway import ModelGatewayError, ModelGatewayProvider
 from .model_router import (
     ModelRouter,
@@ -1024,7 +1024,7 @@ class AutonomousMissionEngine:
             try:
                 self._assert_mission_branch(repo_root, mission.branch)
             except (ValueError, OSError, subprocess.SubprocessError, SecurityViolationError):
-                blocked = "mission branch must be checked out before autonomous execution"
+                blocked = MISSION_BRANCH_BLOCK
         if blocked:
             self.store.transition(mission_id, MissionStatus.HUMAN_REQUIRED, reason=blocked)
             tasks = self.store.list_tasks(mission_id)
