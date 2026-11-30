@@ -100,8 +100,8 @@ def test_bounded_gateway_output_budget_rejects_invalid_values(bad_budget):
 def test_gateway_respects_small_requested_response_budget():
     observed = []
     expected = {
-        "model":"ollama/qwen",
-        "choices":[{"message":{"content":"{}"}}],
+        "model": "ollama/qwen",
+        "choices": [{"message": {"content": "{}"}}],
     }
 
     def intercept(request, timeout):
@@ -110,11 +110,26 @@ def test_gateway_respects_small_requested_response_budget():
 
     with patch("agf_orchestrator.model_gateway.urlopen", side_effect=intercept):
         ModelGatewayProvider().complete(
-            model="ollama/qwen", messages=[{"role":"user","content":"test"}],
+            model="ollama/qwen",
+            messages=[{"role": "user", "content": "test"}],
             eligible_models=frozenset({"ollama/qwen"}),
-            verified_zero_cost=True, max_output_tokens=192,
+            verified_zero_cost=True,
+            max_output_tokens=192,
         )
     assert observed[0]["max_tokens"] == 192
     assert observed[0]["think"] is False
     assert observed[0]["model"] == "ollama/qwen"
     assert observed[0]["reasoning_effort"] == "none"
+
+
+@pytest.mark.parametrize(
+    "indirect_model", ["ddgw/gpt-5.4-mini", "claude-web/claude-3", "zc/glm-5.3", "auto/coding:free"]
+)
+def test_indirect_unverified_omniroute_providers_fail_closed(indirect_model):
+    with pytest.raises(ModelGatewayError, match="indirect omniroute provider"):
+        ModelGatewayProvider().complete(
+            model=indirect_model,
+            messages=[{"role": "user", "content": "hi"}],
+            eligible_models=frozenset({indirect_model}),
+            verified_zero_cost=True,
+        )

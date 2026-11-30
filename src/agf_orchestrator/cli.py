@@ -125,7 +125,8 @@ def build_parser() -> argparse.ArgumentParser:
     execute.add_argument("--repository", help="target Git repository")
     execute.add_argument("--project", help="registered project name or ID")
     execute.add_argument(
-        "--adapter", choices=["codex", "openhands", "ollama", "free-first"],
+        "--adapter",
+        choices=["codex", "openhands", "ollama", "free-first"],
         default="codex",
     )
     execute.add_argument("--allow-openhands-llm-env", action="store_true")
@@ -145,7 +146,8 @@ def build_parser() -> argparse.ArgumentParser:
     deliver.add_argument("--repository")
     deliver.add_argument("--project", help="registered project name or ID")
     deliver.add_argument(
-        "--adapter", choices=["codex", "openhands", "ollama", "free-first"],
+        "--adapter",
+        choices=["codex", "openhands", "ollama", "free-first"],
         default="codex",
     )
     deliver.add_argument("--allow-openhands-llm-env", action="store_true")
@@ -185,10 +187,20 @@ def build_parser() -> argparse.ArgumentParser:
         item = session_commands.add_parser(command)
         item.add_argument("--json", action="store_true")
     for command in (
-        "show", "resume", "assess", "repair-lineage", "reconcile-external",
-        "reconcile-external-result", "reconcile-canonical", "cancel", "doctor", "archive",
-        "audit-completion", "audit-readonly",
-        "complete", "continue",
+        "show",
+        "resume",
+        "assess",
+        "repair-lineage",
+        "reconcile-external",
+        "reconcile-external-result",
+        "reconcile-canonical",
+        "cancel",
+        "doctor",
+        "archive",
+        "audit-completion",
+        "audit-readonly",
+        "complete",
+        "continue",
     ):
         item = session_commands.add_parser(command)
         item.add_argument("--session", required=True)
@@ -210,7 +222,9 @@ def build_parser() -> argparse.ArgumentParser:
     continuation.add_argument("--confirm-delivery", action="store_true")
     continuation.add_argument("--max-steps", type=int, default=10)
     continuation.add_argument(
-        "--adapter", choices=["codex", "openhands", "ollama", "free-first"], default="codex",
+        "--adapter",
+        choices=["codex", "openhands", "ollama", "free-first"],
+        default="codex",
     )
     continuation.add_argument("--allow-openhands-llm-env", action="store_true")
     continuation.add_argument("--codex-path", default=None)
@@ -248,7 +262,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--renew", action="store_true", help="force a fresh provider capability evaluation"
     )
     intelligence_bootstrap.add_argument(
-        "--interface", choices=("codex", "omniroute-local"), default="codex",
+        "--interface",
+        choices=("codex", "omniroute-local"),
+        default="codex",
         help="explicit owner-selected Architect interface; local route is zero-paid-only",
     )
     intelligence_bootstrap.add_argument(
@@ -298,7 +314,8 @@ def build_parser() -> argparse.ArgumentParser:
     campaign_session.add_argument("--retry-budget", type=int, default=3)
     campaign_session.add_argument("--poll-seconds", type=int, default=30)
     campaign_session.add_argument(
-        "--adapter", choices=("codex", "openhands", "ollama", "free-first"),
+        "--adapter",
+        choices=("codex", "openhands", "ollama", "free-first"),
         default="codex",
     )
     campaign_session.add_argument("--timeout", type=float, default=300.0)
@@ -310,6 +327,77 @@ def build_parser() -> argparse.ArgumentParser:
     campaign_session.add_argument("--confirm-execution", action="store_true")
     campaign_session.add_argument("--confirm-delivery", action="store_true")
     campaign_session.add_argument("--json", action="store_true")
+
+    mission_parser = commands.add_parser("mission", help="Canonical AGF v2 Mission Manager")
+    mission_commands = mission_parser.add_subparsers(dest="mission_command", required=True)
+    m_create = mission_commands.add_parser("create")
+    m_create.add_argument("--state-dir", required=True)
+    m_create.add_argument("--objective", required=True)
+    m_create.add_argument("--repository", required=True)
+    m_create.add_argument("--branch", default="main")
+    m_create.add_argument("--allowed-path", action="append", default=[])
+    m_create.add_argument("--criterion", action="append", default=[])
+    m_create.add_argument("--risk-policy", default="standard")
+    m_create.add_argument("--json", action="store_true")
+
+    m_list = mission_commands.add_parser("list")
+    m_list.add_argument("--state-dir", required=True)
+    m_list.add_argument("--status")
+    m_list.add_argument("--json", action="store_true")
+
+    m_status = mission_commands.add_parser("status")
+    m_status.add_argument("--state-dir", required=True)
+    m_status.add_argument("--mission-id", required=True)
+    m_status.add_argument("--json", action="store_true")
+
+    m_trans = mission_commands.add_parser("transition")
+    m_trans.add_argument("--state-dir", required=True)
+    m_trans.add_argument("--mission-id", required=True)
+    m_trans.add_argument("--to", required=True)
+    m_trans.add_argument("--reason", default="")
+    m_trans.add_argument("--json", action="store_true")
+
+    m_export = mission_commands.add_parser("export")
+    m_export.add_argument("--state-dir", required=True)
+    m_export.add_argument("--mission-id", required=True)
+    m_export.add_argument("--out-dir", required=True)
+    m_export.add_argument("--json", action="store_true")
+
+    m_run = mission_commands.add_parser("run")
+    m_run.add_argument("--state-dir", required=True)
+    m_run.add_argument("--mission-id", required=True)
+    m_run.add_argument("--max-workers", type=int, default=2)
+    m_run.add_argument("--json", action="store_true")
+
+    m_sup = mission_commands.add_parser("supervise")
+    m_sup.add_argument("--state-dir", required=True)
+    m_sup.add_argument("--no-resume", action="store_true")
+    m_sup.add_argument("--json", action="store_true")
+
+    router_parser = commands.add_parser("router", help="AGF v2 0-EUR Model Router")
+    router_commands = router_parser.add_subparsers(dest="router_command", required=True)
+    r_status = router_commands.add_parser("status")
+    r_status.add_argument("--state-dir", required=True)
+    r_status.add_argument("--json", action="store_true")
+    r_select = router_commands.add_parser("select")
+    r_select.add_argument("--state-dir", required=True)
+    r_select.add_argument("--objective", required=True)
+    r_select.add_argument("--risk-policy", default="standard")
+    r_select.add_argument("--require-tools", action="store_true")
+    r_select.add_argument("--json", action="store_true")
+
+    handoff_parser = commands.add_parser("handoff", help="Antigravity ToS-compliant Handoff")
+    handoff_commands = handoff_parser.add_subparsers(dest="handoff_command", required=True)
+    h_export = handoff_commands.add_parser("export")
+    h_export.add_argument("--state-dir", required=True)
+    h_export.add_argument("--mission-id", required=True)
+    h_export.add_argument("--out-dir")
+    h_export.add_argument("--json", action="store_true")
+    h_import = handoff_commands.add_parser("import")
+    h_import.add_argument("--state-dir", required=True)
+    h_import.add_argument("--mission-id", required=True)
+    h_import.add_argument("--result-file", required=True)
+    h_import.add_argument("--json", action="store_true")
     return parser
 
 
@@ -437,8 +525,9 @@ def run_session(args: argparse.Namespace) -> int:
             _output(report, args.json)
             return 2
         elif args.session_command == "complete":
-            result = manager.complete(args.session, execute=args.execute,
-                                      confirm_execution=args.confirm_execution)
+            result = manager.complete(
+                args.session, execute=args.execute, confirm_execution=args.confirm_execution
+            )
             _output(result, args.json)
             return 0 if result["status"] == "SUCCESS" else 2
         elif args.session_command == "resume":
@@ -521,10 +610,12 @@ class _AdapterArchitectProvider:
     @staticmethod
     def _instruction(request) -> str:
         assessment = request.assessment
-        evidence_inventory = sorted({
-            *assessment.repository_structure,
-            assessment.evidence_hash,
-        })
+        evidence_inventory = sorted(
+            {
+                *assessment.repository_structure,
+                assessment.evidence_hash,
+            }
+        )
         return (
             "Return exactly one JSON object matching this schema, with no wrapper key: "
             + json.dumps(architect_response_schema(), sort_keys=True)
@@ -618,7 +709,8 @@ def _architect_from_config(args: argparse.Namespace):
         for provider_id, interface in state.provider_interfaces:
             if interface == "codex":
                 providers[provider_id] = _AdapterArchitectProvider(
-                    provider_id, CodexAdapter(timeout=timeout),
+                    provider_id,
+                    CodexAdapter(timeout=timeout),
                 )
             elif interface == "openhands":
                 providers[provider_id] = _AdapterArchitectProvider(
@@ -628,7 +720,8 @@ def _architect_from_config(args: argparse.Namespace):
                 if provider_id != LOCAL_ARCHITECT_PROVIDER_ID:
                     raise ProviderIntelligenceError("local provider identity differs")
                 providers[provider_id] = _AdapterArchitectProvider(
-                    provider_id, LocalArchitectAdapter(timeout=timeout),
+                    provider_id,
+                    LocalArchitectAdapter(timeout=timeout),
                 )
             else:
                 raise ProviderIntelligenceError("provider interface is not approved")
@@ -773,7 +866,8 @@ def run_provider_intelligence(args: argparse.Namespace) -> int:
                 "Use these independently verified host Git facts without guessing: "
                 f"HEAD={target_sha}, repository_name={root.name}. "
                 "This provider reads the signed AGF context, not the filesystem."
-                if local_route else ""
+                if local_route
+                else ""
             ),
             str(root),
             sandbox="read-only",
@@ -841,9 +935,7 @@ def run_provider_intelligence(args: argparse.Namespace) -> int:
         gates = SelectionGates(
             policy_eligible=policy.policy_id == "merge-policy-adr-0003"
             and policy.policy_hash == snapshot.get("active_policy_hash"),
-            privacy_eligible=(
-                local_route or executable.path.startswith("/Applications/")
-            ),
+            privacy_eligible=(local_route or executable.path.startswith("/Applications/")),
             independence_eligible=local_route or isinstance(adapter, CodexAdapter),
             budget_eligible=adapter.timeout <= 90.0,
             health_eligible=probe.invocation_verified,
@@ -975,12 +1067,8 @@ def _validate_provider_intelligence_runtime(state, project, target_sha, snapshot
         f"active-policy:{active_policy.policy_id}:{active_policy.policy_hash}"
     ):
         raise ProviderIntelligenceError("provider intelligence policy evidence is stale")
-    local_route = state.provider_interfaces == (
-        (LOCAL_ARCHITECT_PROVIDER_ID, "omniroute-local"),
-    )
-    privacy_tag = (
-        "omniroute-loopback-only-v1" if local_route else "codex-safe-environment-v1"
-    )
+    local_route = state.provider_interfaces == ((LOCAL_ARCHITECT_PROVIDER_ID, "omniroute-local"),)
+    privacy_tag = "omniroute-loopback-only-v1" if local_route else "codex-safe-environment-v1"
     if evidence.get("privacy_eligible") != f"{privacy_tag};read-only-canary;True":
         raise ProviderIntelligenceError("provider intelligence privacy evidence is invalid")
     if evidence.get("independence_eligible") != "architect-advisory;reviewer-separate-stage;True":
@@ -1148,8 +1236,11 @@ def run_execute(args: argparse.Namespace) -> int:
             else CodexAdapter(executable=args.codex_path, timeout=args.timeout)
         )
         result = Executor(adapter=adapter).execute(
-            plan, args.task, str(target_root), dry_run=not args.execute,
-            session_id=getattr(args, "session", None)
+            plan,
+            args.task,
+            str(target_root),
+            dry_run=not args.execute,
+            session_id=getattr(args, "session", None),
         )
         if args.output:
             write_execution_result(result, args.output)
@@ -1224,10 +1315,14 @@ def run_session_continuation(args):
         session = manager.get(args.session)
         project = manager.registry.get(session.project_id)
         result = SessionContinuation(
-            manager, _delivery_pipeline(args, project),
+            manager,
+            _delivery_pipeline(args, project),
             architect_factory=lambda: _architect_from_config(args),
         ).tick(
-            args.session, execute=True, confirm_execution=True, confirm_delivery=True,
+            args.session,
+            execute=True,
+            confirm_execution=True,
+            confirm_delivery=True,
         )
         history.append(result)
         if result["status"] != "CONTINUE":
@@ -1304,25 +1399,41 @@ def run_campaign_runner(args: argparse.Namespace) -> int:
                 raise CampaignDaemonError("state-dir must match configured AGF_STATE_DIR")
             session = SessionStore().load(args.session)
             spec = GovernedSessionDriverSpec(
-                project_id=session.project_id, campaign_id=args.campaign_id,
-                state_dir=str(daemon.state_dir), session_id=session.session_id,
-                poll_seconds=args.poll_seconds, adapter=args.adapter, timeout=args.timeout,
-                architect_config=(str(Path(args.architect_config).expanduser().absolute())
-                                  if args.architect_config else None),
+                project_id=session.project_id,
+                campaign_id=args.campaign_id,
+                state_dir=str(daemon.state_dir),
+                session_id=session.session_id,
+                poll_seconds=args.poll_seconds,
+                adapter=args.adapter,
+                timeout=args.timeout,
+                architect_config=(
+                    str(Path(args.architect_config).expanduser().absolute())
+                    if args.architect_config
+                    else None
+                ),
                 codex_path=args.codex_path,
                 openhands_path=args.openhands_path,
                 allow_openhands_llm_env=args.allow_openhands_llm_env,
             )
             state = register_governed_campaign(spec, args.retry_budget)
             daemon.register(spec)
-            _output({"registered": True, "campaign_id": state.campaign_id,
-                     "status": state.status.value}, args.json)
+            _output(
+                {
+                    "registered": True,
+                    "campaign_id": state.campaign_id,
+                    "status": state.status.value,
+                },
+                args.json,
+            )
             return 0
         if args.campaign_command == "register":
             spec = CampaignDriverSpec(
-                project_id=args.project_id, campaign_id=args.campaign_id,
-                state_dir=args.state_dir, probe_command=tuple(args.probe_command),
-                work_command=tuple(args.work_command), poll_seconds=args.poll_seconds,
+                project_id=args.project_id,
+                campaign_id=args.campaign_id,
+                state_dir=args.state_dir,
+                probe_command=tuple(args.probe_command),
+                work_command=tuple(args.work_command),
+                poll_seconds=args.poll_seconds,
             )
             daemon.register(spec)
             _output({"registered": True, "campaign_id": spec.campaign_id}, args.json)
@@ -1337,24 +1448,171 @@ def run_campaign_runner(args: argparse.Namespace) -> int:
         if args.campaign_command == "reset-retry":
             store = CampaignStore(args.state_dir, args.project_id, args.campaign_id)
             state = PersistentCampaignRunner(store).reset_retry(args.reason)
-            _output({"reset": True, "status": state.status.value,
-                     "retry_count": state.retry_count}, args.json)
+            _output(
+                {"reset": True, "status": state.status.value, "retry_count": state.retry_count},
+                args.json,
+            )
             return 0
         if args.campaign_command == "install-launchd":
             output = Path(args.output).expanduser().resolve()
             output.parent.mkdir(parents=True, exist_ok=True)
-            output.write_text(render_launchd_plist(
-                label=args.label, program=args.program,
-                state_dir=str(Path(args.state_dir).expanduser().resolve()),
-                log_dir=str(Path(args.log_dir).expanduser().resolve()),
-            ), encoding="utf-8")
+            output.write_text(
+                render_launchd_plist(
+                    label=args.label,
+                    program=args.program,
+                    state_dir=str(Path(args.state_dir).expanduser().resolve()),
+                    log_dir=str(Path(args.log_dir).expanduser().resolve()),
+                ),
+                encoding="utf-8",
+            )
             _output({"plist": str(output), "loaded": False}, args.json)
             return 0
         if args.campaign_command == "run":
             daemon.run_forever(max_loops=args.max_loops)
             return 0
-    except (CampaignDaemonError, SessionStoreError, ProjectRegistryError,
-            ValueError, OSError) as exc:
+    except (
+        CampaignDaemonError,
+        SessionStoreError,
+        ProjectRegistryError,
+        ValueError,
+        OSError,
+    ) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    return 2
+
+
+def run_mission_v2(args: argparse.Namespace) -> int:
+    from .mission_models import MissionStatus
+    from .mission_store import MissionStore, MissionStoreError
+
+    store = MissionStore(args.state_dir)
+    try:
+        if args.mission_command == "create":
+            m = store.create_mission(
+                objective=args.objective,
+                repository=args.repository,
+                branch=args.branch,
+                allowed_paths=args.allowed_path,
+                acceptance_criteria=args.criterion,
+                risk_policy=args.risk_policy,
+            )
+            _output(m.to_dict(), args.json)
+            return 0
+        if args.mission_command == "list":
+            st = MissionStatus(args.status) if args.status else None
+            _output([m.to_dict() for m in store.list_missions(status=st)], args.json)
+            return 0
+        if args.mission_command == "status":
+            m = store.get_mission(args.mission_id)
+            _output(
+                {
+                    "mission": m.to_dict(),
+                    "tasks": [t.to_dict() for t in store.list_tasks(args.mission_id)],
+                    "evidence": [e.to_dict() for e in store.list_evidence(args.mission_id)],
+                },
+                args.json,
+            )
+            return 0
+        if args.mission_command == "transition":
+            m = store.transition(args.mission_id, MissionStatus(args.to), reason=args.reason)
+            _output(m.to_dict(), args.json)
+            return 0
+        if args.mission_command == "export":
+            paths = store.export_projections(args.mission_id, args.out_dir)
+            _output({k: str(v) for k, v in paths.items()}, args.json)
+            return 0
+        if args.mission_command == "run":
+            from dataclasses import asdict
+
+            from .mission_engine import AutonomousMissionEngine
+            from .model_router import ModelRouter
+
+            engine = AutonomousMissionEngine(
+                store, ModelRouter(args.state_dir), max_workers=args.max_workers
+            )
+            report = engine.run_mission(args.mission_id)
+            _output(asdict(report), args.json)
+            return 0 if report.final_status == "COMPLETE" else 2
+        if args.mission_command == "supervise":
+            from .mission_supervisor import MissionSupervisor
+
+            sup = MissionSupervisor(args.state_dir)
+            recovered = sup.recover_abandoned_missions(auto_resume=not args.no_resume)
+            _output({"recovered": recovered}, args.json)
+            return 0
+    except (MissionStoreError, ValueError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    return 2
+
+
+def run_router_v2(args: argparse.Namespace) -> int:
+    from .model_router import ModelRouter, classify_task_tier, probe_local_services
+
+    router = ModelRouter(args.state_dir)
+    if args.router_command == "status":
+        _output(
+            {
+                "services": probe_local_services(),
+                "candidates": [
+                    {
+                        "provider_id": c.provider_id,
+                        "adapter": c.adapter,
+                        "model": c.model,
+                        "quota_group": c.quota_group,
+                        "additional_cost_eur": c.additional_cost_eur,
+                        "zero_cost_verified": c.zero_cost_verified,
+                        "max_tier": c.max_tier.name,
+                        "privacy": c.privacy.value,
+                    }
+                    for c in router.candidates
+                ],
+            },
+            args.json,
+        )
+        return 0
+    if args.router_command == "select":
+        tier = classify_task_tier(args.objective, risk_policy=args.risk_policy)
+        dec = router.select(tier=tier, require_tools=args.require_tools)
+        _output(
+            {
+                "tier": dec.tier.name,
+                "requires_ai": dec.requires_ai,
+                "selected": dec.selected.provider_id if dec.selected else None,
+                "model": dec.selected.model if dec.selected else None,
+                "fallback_chain": [c.provider_id for c in dec.fallback_chain],
+                "reason": dec.reason,
+            },
+            args.json,
+        )
+        return 0
+    return 2
+
+
+def run_handoff_v2(args: argparse.Namespace) -> int:
+    from .antigravity_handoff import export_handoff_package, import_handoff_result
+    from .mission_store import MissionStore, MissionStoreError
+
+    store = MissionStore(args.state_dir)
+    try:
+        if args.handoff_command == "export":
+            pkg = export_handoff_package(store, args.mission_id, out_dir=args.out_dir)
+            _output(
+                {
+                    "mission_id": pkg.mission_id,
+                    "bundle_path": str(pkg.bundle_path),
+                    "prompt_path": str(pkg.prompt_path),
+                    "goal_prompt": pkg.goal_prompt,
+                },
+                args.json,
+            )
+            return 0
+        if args.handoff_command == "import":
+            res = import_handoff_result(store, args.mission_id, args.result_file)
+            _output(res, args.json)
+            return 0
+    except (MissionStoreError, ValueError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     return 2
@@ -1381,6 +1639,12 @@ def main(argv: list[str] | None = None) -> int:
         return run_policy(args)
     if args.command == "campaign-runner":
         return run_campaign_runner(args)
+    if args.command == "mission":
+        return run_mission_v2(args)
+    if args.command == "router":
+        return run_router_v2(args)
+    if args.command == "handoff":
+        return run_handoff_v2(args)
     return 2
 
 
