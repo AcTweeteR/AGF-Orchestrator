@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+import sys
 from unittest.mock import patch
 from urllib.error import HTTPError
 
@@ -129,22 +130,24 @@ def test_seatbelt_allows_repo_inside_default_denied_project_root_while_blocking_
     assert f'(deny file-read* file-write* (subpath "{group_dir.resolve()}"))' in profile
     assert f'(allow file-read* file-write* (subpath "{repo.resolve()}"))' in profile
 
-    res = run_sandboxed_subprocess(
-        [
-            "/bin/sh",
-            "-c",
-            f"pwd && echo ok > inside.txt && "
-            f"(cat '{sibling / 'secret.txt'}' 2>/dev/null && echo LEAKED || echo SIBLING_BLOCKED)",
-        ],
-        cwd=repo,
-        env={"PATH": "/usr/bin:/bin"},
-        timeout=10,
-    )
-    assert res.returncode == 0, res.stderr
-    assert str(repo.resolve()) in res.stdout
-    assert "SIBLING_BLOCKED" in res.stdout
-    assert "LEAKED" not in res.stdout
-    assert (repo / "inside.txt").read_text().strip() == "ok"
+    if sys.platform == "darwin":
+        res = run_sandboxed_subprocess(
+            [
+                "/bin/sh",
+                "-c",
+                f"pwd && echo ok > inside.txt && "
+                f"(cat '{sibling / 'secret.txt'}' 2>/dev/null && "
+                "echo LEAKED || echo SIBLING_BLOCKED)",
+            ],
+            cwd=repo,
+            env={"PATH": "/usr/bin:/bin"},
+            timeout=10,
+        )
+        assert res.returncode == 0, res.stderr
+        assert str(repo.resolve()) in res.stdout
+        assert "SIBLING_BLOCKED" in res.stdout
+        assert "LEAKED" not in res.stdout
+        assert (repo / "inside.txt").read_text().strip() == "ok"
 
 
 def test_engine_recovers_from_context_overflow_via_compact_retry(tmp_path, monkeypatch):

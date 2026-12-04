@@ -97,6 +97,9 @@ def test_supervisor_leaves_active_plan_to_its_planner(
     assert store.get_mission(mission.mission_id).status == MissionStatus.READY
 
 
+@pytest.mark.skipif(
+    sys.platform != "darwin", reason="executes project tests under macOS Seatbelt"
+)
 def test_sigkill_crash_and_dirty_worktree_auto_recovered(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"
     repo = tmp_path / "repo"
@@ -151,6 +154,9 @@ def test_sigkill_crash_and_dirty_worktree_auto_recovered(tmp_path: Path) -> None
     assert "def add(a, b):" in (repo / "app.py").read_text(encoding="utf-8")
 
 
+@pytest.mark.skipif(
+    sys.platform != "darwin", reason="executes project tests under macOS Seatbelt"
+)
 def test_controlled_fault_injection_outage_invalid_json_and_failing_test(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"
     repo = tmp_path / "repo"
