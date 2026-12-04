@@ -164,11 +164,16 @@ class OpenCodeAdapter(CodexAdapter):
         cmd.append(instruction)
 
         home = Path.home()
+        if self._local_config is None:
+            self._local_config = tempfile.TemporaryDirectory(
+                prefix="agf-opencode-", dir="/private/tmp"
+            )
+        isolated = Path(self._local_config.name).resolve()
         allowed_dirs = [
             home / ".local" / "share" / "opencode",
             home / ".local" / "state" / "opencode",
             home / ".cache" / "opencode",
-            Path("/private/tmp"),
+            isolated,
         ]
         safe_env = build_sanitized_env(
             {
@@ -177,9 +182,8 @@ class OpenCodeAdapter(CodexAdapter):
                 if k in os.environ
             }
         )
+        safe_env["TMPDIR"] = str(isolated)
         if local:
-            assert self._local_config is not None
-            isolated = Path(self._local_config.name)
             for kind in ("CONFIG", "DATA", "STATE", "CACHE"):
                 directory = isolated / kind.lower()
                 directory.mkdir(exist_ok=True)

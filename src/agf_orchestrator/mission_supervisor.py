@@ -23,10 +23,7 @@ class DuplicateSupervisorError(RuntimeError):
 
 
 class MissionSupervisor:
-    (
-        'Single-instance persistent supervisor with fcntl.flock locking and abandoned '
-        'mission recovery.'
-    )
+    """Single-instance supervisor with fcntl.flock locking and abandoned mission recovery."""
 
     RECOVERABLE_STATUSES = frozenset(
         {
@@ -196,6 +193,44 @@ class MissionSupervisor:
                         }
                     )
                     continue
+                # Git and SQLite cannot commit atomically. Do not redo a task
+                # whose commit reached the repository before its task row did.
+                uncertain = False
+                for task in interrupted:
+                    proc = subprocess.run(
+                        [
+                            "git",
+                            "-C",
+                            mission.repository,
+                            "log",
+                            "-1",
+                            "--format=%H",
+                            "--fixed-strings",
+                            f"--grep=agf({mid}): {task.task_id} - ",
+                        ],
+                        capture_output=True,
+                        timeout=15,
+                    )
+                    if proc.returncode != 0 or proc.stdout.strip():
+                        uncertain = True
+                        break
+                if uncertain:
+                    self.store.transition(
+                        mid,
+                        MissionStatus.HUMAN_REQUIRED,
+                        reason=(
+                            "interrupted task may already have a Git commit; "
+                            "reconcile before retry"
+                        ),
+                    )
+                    recovered.append(
+                        {
+                            "mission_id": mid,
+                            "action": "halted_unreconciled_commit",
+                            "final_status": "HUMAN_REQUIRED",
+                        }
+                    )
+                    continue
                 if prior_recoveries >= self.max_recovery_cycles:
                     self.store.transition(
                         mid,
@@ -232,7 +267,7 @@ class MissionSupervisor:
                 with self.store._connect() as conn:
                     conn.execute(
                         """INSERT INTO mission_events
-                               (mission_id, event_type, payload_json, created_at)
+                           (mission_id, event_type, payload_json, created_at)
                            VALUES (?, 'SUPERVISOR_AUTO_RECOVERY', ?, ?)""",
                         (
                             mid,

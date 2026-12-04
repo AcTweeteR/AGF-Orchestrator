@@ -17,6 +17,7 @@ def capture_process_token(pid: int) -> tuple[int, str]:
         capture_output=True,
         text=True,
         timeout=5.0,
+        env={**os.environ, "LC_ALL": "C", "LANG": "C"},
     )
     if proc.returncode != 0 or not proc.stdout.strip():
         raise RuntimeError(f"process {pid} not found")
@@ -39,6 +40,7 @@ def _inspect_pid(pid: int) -> tuple[int, str, str] | None:
         capture_output=True,
         text=True,
         timeout=5.0,
+        env={**os.environ, "LC_ALL": "C", "LANG": "C"},
     )
     if proc.returncode != 0 or not proc.stdout.strip():
         return None
@@ -54,10 +56,7 @@ def _inspect_pid(pid: int) -> tuple[int, str, str] | None:
 
 
 def is_verified_worker_alive(worker_row: dict[str, Any]) -> bool:
-    (
-        'Verify PID is alive, owned by current user, matches start token, and belongs to '
-        'mission_id.'
-    )
+    """Verify PID is alive, owned by current user, and matches token and mission_id."""
     try:
         pid = int(worker_row.get("pid") or 0)
         expected_uid = int(

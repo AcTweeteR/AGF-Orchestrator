@@ -6,7 +6,6 @@ import fcntl
 import json
 import re
 import sqlite3
-import time
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -23,6 +22,7 @@ from .mission_models import (
     MissionTaskStatus,
 )
 from .repo_inventory import extract_verifiable_criteria
+from .sqlite_runtime import connect_state
 
 SCHEMA_VERSION = 1
 
@@ -76,23 +76,7 @@ class MissionStore:
         self._init_db()
 
     def _connect(self, *, create: bool = False) -> sqlite3.Connection:
-        mode = "rwc" if create else "rw"
-        uri = f"{self.db_path.as_uri()}?mode={mode}"
-        for delay in (0.05, 0.15, None):
-            try:
-                conn = sqlite3.connect(uri, uri=True, timeout=15.0)
-                break
-            except sqlite3.OperationalError as exc:
-                code = getattr(exc, "sqlite_errorcode", 0)
-                if delay is None or (code & 0xFF) != sqlite3.SQLITE_CANTOPEN:
-                    raise
-                time.sleep(delay)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA busy_timeout=10000")
-        conn.execute("PRAGMA foreign_keys=ON")
-        return conn
+        return connect_state(self.db_path, create=create)
 
     def _init_db(self) -> None:
         with self._connect(create=True) as conn:
@@ -311,10 +295,8 @@ class MissionStore:
                 self._insert_plan_tasks(conn, mid, initial_tasks)
             if request_key:
                 conn.execute(
-                    (
-                        'INSERT INTO idempotency_keys (idem_key, scope, response_json, '
-                        'created_at) VALUES (?, ?, ?, ?)'
-                    ),
+                    "INSERT INTO idempotency_keys "
+                    "(idem_key, scope, response_json, created_at) VALUES (?, ?, ?, ?)",
                     (
                         request_key,
                         "v2_mission_create",
@@ -370,8 +352,8 @@ class MissionStore:
     def enable_auto_execution(self, mission_id: str) -> None:
         with self._connect() as conn:
             conn.execute(
-                "UPDATE missions SET metadata_json=json_set(metadata_json, "
-                "'$.auto_execute', json('true')) "
+                "UPDATE missions SET metadata_json="
+                "json_set(metadata_json, '$.auto_execute', json('true')) "
                 "WHERE mission_id = ?",
                 (mission_id,),
             )
@@ -382,17 +364,15 @@ class MissionStore:
         with self._connect() as conn:
             if pid is not None:
                 conn.execute(
-                    "UPDATE missions SET metadata_json=json_set(metadata_json, "
-                    "'$.heartbeat_at', ?, '$.heartbeat_pid', ?) "
+                    "UPDATE missions SET metadata_json=json_set("
+                    "metadata_json, '$.heartbeat_at', ?, '$.heartbeat_pid', ?) "
                     "WHERE mission_id = ?",
                     (now, int(pid), mission_id),
                 )
             else:
                 conn.execute(
-                    (
-                        'UPDATE missions SET metadata_json=json_set(metadata_json, '
-                        "'$.heartbeat_at', ?) WHERE mission_id = ?"
-                    ),
+                    "UPDATE missions SET metadata_json=json_set("
+                    "metadata_json, '$.heartbeat_at', ?) WHERE mission_id = ?",
                     (now, mission_id),
                 )
 
@@ -413,10 +393,7 @@ class MissionStore:
         return [self._row_to_mission(r) for r in rows]
 
     def verify_completion(self, mission_id: str) -> tuple[bool, list[str]]:
-        (
-            'Objective completion gate: requires tasks, tests, individual criteria PASS, and '
-            'review gates.'
-        )
+        """Objective completion gate requiring tasks, tests, criteria PASS, and reviews."""
         mission = self.get_mission(mission_id)
         reasons: list[str] = []
         tasks = self.list_tasks(mission_id)
@@ -685,8 +662,8 @@ class MissionStore:
         with self._connect() as conn:
             conn.execute(
                 """
-                UPDATE mission_workers SET status = ?, exit_code = ?, last_error = ?,
-                heartbeat_at = ?
+                UPDATE mission_workers
+                SET status = ?, exit_code = ?, last_error = ?, heartbeat_at = ?
                 WHERE worker_id = ?
                 """,
                 (
@@ -761,14 +738,8 @@ class MissionStore:
             allowed = ALLOWED_MISSION_TRANSITIONS.get(mission.status, frozenset())
             if to_status not in allowed:
                 raise MissionStoreError(
-                    (
-                        'invalid transition '
-                        f'{mission.status.value}'
-                        ' -> '
-                        f'{to_status.value}'
-                        ' for '
-                        f'{mission_id}'
-                    )
+                    f"invalid transition {mission.status.value} -> "
+                    f"{to_status.value} for {mission_id}"
                 )
             if to_status == MissionStatus.COMPLETE:
                 ok, reasons = self.verify_completion(mission_id)
@@ -820,8 +791,9 @@ class MissionStore:
         return row["reason"] if row else None
 
     def _unstarted_branch_block(self, conn: sqlite3.Connection, mission_id: str) -> bool:
-        return conn.execute(
-            """SELECT 1 FROM missions AS m
+        return (
+            conn.execute(
+                """SELECT 1 FROM missions AS m
                JOIN mission_transitions AS t ON t.id = (
                    SELECT id FROM mission_transitions
                    WHERE mission_id = m.mission_id ORDER BY id DESC LIMIT 1
@@ -831,8 +803,10 @@ class MissionStore:
                AND NOT EXISTS (SELECT 1 FROM mission_tasks WHERE mission_id = m.mission_id)
                AND NOT EXISTS (SELECT 1 FROM mission_checkpoints WHERE mission_id = m.mission_id)
                AND NOT EXISTS (SELECT 1 FROM mission_evidence WHERE mission_id = m.mission_id)""",
-            (mission_id, MISSION_BRANCH_BLOCK),
-        ).fetchone() is not None
+                (mission_id, MISSION_BRANCH_BLOCK),
+            ).fetchone()
+            is not None
+        )
 
     def can_retarget_branch_block(self, mission_id: str) -> bool:
         with self._connect() as conn:
@@ -845,7 +819,8 @@ class MissionStore:
             if not self._unstarted_branch_block(conn, mission_id):
                 raise MissionStoreError("the target branch can only be changed before planning")
             previous = conn.execute(
-                "SELECT branch FROM missions WHERE mission_id = ?", (mission_id,),
+                "SELECT branch FROM missions WHERE mission_id = ?",
+                (mission_id,),
             ).fetchone()["branch"]
             now = _utc_now()
             conn.execute(
@@ -875,8 +850,8 @@ class MissionStore:
         now = _utc_now()
         conn.executemany(
             """INSERT INTO mission_tasks (
-                task_id, mission_id, title, description, status, depends_on_json,
-                    allowed_paths_json, attempt, updated_at
+                task_id, mission_id, title, description, status,
+                depends_on_json, allowed_paths_json, attempt, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)""",
             [
                 (
@@ -1052,10 +1027,8 @@ class MissionStore:
     def list_evidence(self, mission_id: str) -> list[MissionEvidence]:
         with self._connect() as conn:
             rows = conn.execute(
-                (
-                    'SELECT * FROM mission_evidence WHERE mission_id = ? ORDER BY created_at '
-                    'ASC, rowid ASC'
-                ),
+                "SELECT * FROM mission_evidence "
+                "WHERE mission_id = ? ORDER BY created_at ASC, rowid ASC",
                 (mission_id,),
             ).fetchall()
         return [
@@ -1172,17 +1145,13 @@ class MissionStore:
         checkpoint = self.latest_checkpoint(mission_id)
         with self._connect() as conn:
             decisions = conn.execute(
-                (
-                    'SELECT title, rationale, actor, created_at FROM mission_decisions WHERE '
-                    'mission_id = ? ORDER BY id ASC'
-                ),
+                "SELECT title, rationale, actor, created_at "
+                "FROM mission_decisions WHERE mission_id = ? ORDER BY id ASC",
                 (mission_id,),
             ).fetchall()
             transitions = conn.execute(
-                (
-                    'SELECT from_status, to_status, reason, actor, created_at FROM '
-                    'mission_transitions WHERE mission_id = ? ORDER BY id ASC'
-                ),
+                "SELECT from_status, to_status, reason, actor, created_at "
+                "FROM mission_transitions WHERE mission_id = ? ORDER BY id ASC",
                 (mission_id,),
             ).fetchall()
 

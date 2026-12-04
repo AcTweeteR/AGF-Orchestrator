@@ -1,7 +1,4 @@
-(
-    'Runtime Security Guard: OS-enforced worktree scope, symlink-escape blocking, deep '
-    'command & env sanitization.'
-)
+"""Runtime Security Guard: worktree scope, symlink blocking, command & env sanitization."""
 
 from __future__ import annotations
 
@@ -57,10 +54,7 @@ class CommandCheck:
 
 
 def validate_command(command: str, *, allow_inline_interpreter: bool = False) -> CommandCheck:
-    (
-        'Fail-closed command validator inspecting chained segments, interpreters, and '
-        'forbidden targets.'
-    )
+    """Fail-closed command validator for chained segments, interpreters, and targets."""
     if "$(" in command or "`" in command:
         return CommandCheck(
             False, "blocked by security policy: command substitution ($() / backticks) denied"
@@ -172,10 +166,7 @@ def enforce_worktree_scope(
     *,
     auto_revert: bool = True,
 ) -> list[str]:
-    (
-        'Post-subprocess OS/Git check: detects & reverts any edits outside allowed_paths or '
-        'symlink escapes.'
-    )
+    """Post-subprocess Git check detecting/reverting edits outside allowed_paths."""
     root = Path(repo_root).resolve()
     verify_no_symlink_escape(root)
     status = subprocess.run(
@@ -220,8 +211,8 @@ def enforce_worktree_scope(
                     )
     if violations:
         raise SecurityViolationError(
-            f"subprocess modified paths outside allowed_paths (reverted={auto_revert}): "
-            f"{', '.join(violations)}"
+            "subprocess modified paths outside allowed_paths "
+            f"(reverted={auto_revert}): {', '.join(violations)}"
         )
     return touched
 
@@ -297,11 +288,55 @@ def build_seatbelt_profile(
     for wp in write_allows:
         lines.append(f'(allow file-write* (subpath "{_sbpl_quote(wp)}"))')
 
+    resolved_repo = repo_root.resolve()
+    cred_denied = {
+        (Path.home() / ".ssh").resolve(strict=False),
+        (Path.home() / ".config" / "antigravity").resolve(strict=False),
+        (Path.home() / ".omniroute").resolve(strict=False),
+    }
+    explicit_denied = {Path(p).resolve(strict=False) for p in denied_paths}
     all_denied = [*default_denied_paths(), *(Path(p) for p in denied_paths)]
+    repo_reallow_needed = False
+    reallow_ancestors: list[Path] = []
     for dp in all_denied:
+        dp_res = dp.resolve(strict=False)
         q = _sbpl_quote(dp)
         lines.append(f'(deny file-read* file-write* (subpath "{q}"))')
         lines.append(f'(deny file-read* file-write* (literal "{q}"))')
+        if (
+            dp_res not in cred_denied
+            and dp_res not in explicit_denied
+            and resolved_repo.is_relative_to(dp_res)
+        ):
+            repo_reallow_needed = True
+            cur = resolved_repo.parent
+            while cur != dp_res and cur != cur.parent:
+                reallow_ancestors.append(cur)
+                cur = cur.parent
+            reallow_ancestors.append(dp_res)
+
+    if repo_reallow_needed:
+        for anc in dict.fromkeys(reallow_ancestors):
+            lines.append(f'(allow file-read-metadata (literal "{_sbpl_quote(anc)}"))')
+        rq = _sbpl_quote(resolved_repo)
+        lines.append(f'(allow file-read* file-write* (literal "{rq}"))')
+        lines.append(f'(allow file-read* file-write* (subpath "{rq}"))')
+        # If repo_root is a git worktree, allow reading/writing its linked gitdir
+        git_marker = resolved_repo / ".git"
+        if git_marker.is_file():
+            try:
+                raw_gd = git_marker.read_text(encoding="utf-8", errors="ignore").strip()
+                if raw_gd.startswith("gitdir:"):
+                    gd_path = Path(raw_gd.split(":", 1)[1].strip())
+                    if not gd_path.is_absolute():
+                        gd_path = (resolved_repo / gd_path).resolve(strict=False)
+                    else:
+                        gd_path = gd_path.resolve(strict=False)
+                    if not any(gd_path.is_relative_to(c) for c in cred_denied):
+                        gq = _sbpl_quote(gd_path)
+                        lines.append(f'(allow file-read* file-write* (subpath "{gq}"))')
+            except OSError:
+                pass
     # Never allow subordinate processes to write AGF security/routing/policy modules
     pkg_dir = Path(__file__).resolve().parent
     for protected in (pkg_dir, Path.home() / ".agf-orchestrator" / "v2_policy.json"):

@@ -15,8 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 SECRET_PATTERNS = (
-    re.compile(r"(?i)(api[_-]?key|token|secret|password|authorization)(\s*[:=]\s*)([^\s,;]+)"),
     re.compile(r"(?i)(authorization\s*:\s*bearer\s+)([^\s,;]+)"),
+    re.compile(r"(?i)(api[_-]?key|token|secret|password|authorization)(\s*[:=]\s*)([^\s,;]+)"),
     re.compile(r"(?i)((?:key|api[_-]?key|token)=)([^&\s]+)"),
     re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{12,}\b"),
@@ -39,7 +39,7 @@ MACOS_CODEX_EXECUTABLE = "/Applications/ChatGPT.app/Contents/Resources/codex"
 
 
 def redact_secrets(
-    value: str, *, limit: int = 4000, additional_secrets: tuple[str, ...] = ()
+    value: str, *, limit: int | None = 4000, additional_secrets: tuple[str, ...] = ()
 ) -> str:
     """Redact common secret-shaped values and cap report size."""
     redacted = value
@@ -49,11 +49,11 @@ def redact_secrets(
     for pattern in SECRET_PATTERNS:
         if pattern.groups:
             redacted = pattern.sub(
-                lambda match: f"{match.group(1)}{match.group(2)}[REDACTED]", redacted
+                lambda match: "".join(match.groups()[:-1]) + "[REDACTED]", redacted
             )
         else:
             redacted = pattern.sub("[REDACTED]", redacted)
-    return redacted[:limit]
+    return redacted if limit is None else redacted[:limit]
 
 
 @dataclass(frozen=True)
@@ -688,7 +688,34 @@ def _read_verified_final_message(
     except (OSError, UnicodeError):
         return None, "CODEX_FINAL_MESSAGE_UNREADABLE", _transport_evidence(**base)
     evidence = _transport_evidence(**{**base, "parsed": True, "verified": True})
-    return redact_secrets(value), None, evidence
+    # Structured payloads are not log summaries. The file size was already
+    # bounded above; never silently truncate a verified final response.
+    try:
+        payload = json.loads(value)
+    except (ValueError, RecursionError):
+        return redact_secrets(value, limit=None), None, evidence
+
+    def clean(item):
+        if isinstance(item, dict):
+            return {
+                key: "[REDACTED]"
+                if re.fullmatch(r"(?i)(api[_-]?key|token|secret|password|authorization)", key)
+                else clean(val)
+                for key, val in item.items()
+            }
+        if isinstance(item, list):
+            return [clean(val) for val in item]
+        if isinstance(item, str):
+            return redact_secrets(item, limit=None)
+        return item
+
+    try:
+        sanitized = clean(payload)
+        if sanitized == payload:
+            return value, None, evidence
+        return json.dumps(sanitized, ensure_ascii=False), None, evidence
+    except RecursionError:
+        return None, "CODEX_FINAL_MESSAGE_UNREADABLE", _transport_evidence(**base)
 
 
 def _as_text(value: bytes | str | None) -> str:

@@ -41,19 +41,41 @@ def init_repo(tmp_path, branch="feature"):
 
 def make_plan(repo, *, branch="feature", task=None, architecture=None, status=PlanStatus.READY):
     task = task or Task(
-        "task-001", "Update allowed file", "Update allowed.txt", ["allowed.txt"], [],
-        ["allowed file contains the new value"], ["git diff --check -- allowed.txt"],
-        "low", "Implementer", PlanStatus.READY,
+        "task-001",
+        "Update allowed file",
+        "Update allowed.txt",
+        ["allowed.txt"],
+        [],
+        ["allowed file contains the new value"],
+        ["git diff --check -- allowed.txt"],
+        "low",
+        "Implementer",
+        PlanStatus.READY,
     )
     repository = RepositoryContext(
-        str(repo), branch, "https://example.invalid/repo.git", True,
+        str(repo),
+        branch,
+        "https://example.invalid/repo.git",
+        True,
         git(repo, "rev-parse", "HEAD").stdout.strip(),
     )
     plan = ExecutionPlan(
-        "1.0", "plan-test", "1970-01-01T00:00:00Z", repository, "Update the file",
-        {"in": ["allowed.txt"], "out": []}, [], [],
-        architecture or {"status": "approved", "requires_architect": False}, [task], [],
-        [[task.task_id]], ["Reviewer"], ["task outcome"], [], status,
+        "1.0",
+        "plan-test",
+        "1970-01-01T00:00:00Z",
+        repository,
+        "Update the file",
+        {"in": ["allowed.txt"], "out": []},
+        [],
+        [],
+        architecture or {"status": "approved", "requires_architect": False},
+        [task],
+        [],
+        [[task.task_id]],
+        ["Reviewer"],
+        ["task outcome"],
+        [],
+        status,
     )
     plan.validate()
     return plan
@@ -73,9 +95,9 @@ def fake_codex(
     fake = tmp_path.parent / f"fake-codex-{tmp_path.name}"
     fake.write_text(
         "#!/bin/sh\n"
-        "if [ \"$1\" = \"--version\" ]; then printf 'codex-test 1.0\\n'; exit 0; fi\n"
-        "while [ \"$#\" -gt 0 ]; do\n"
-        "  if [ \"$1\" = \"--output-last-message\" ]; then "
+        'if [ "$1" = "--version" ]; then printf \'codex-test 1.0\\n\'; exit 0; fi\n'
+        'while [ "$#" -gt 0 ]; do\n'
+        '  if [ "$1" = "--output-last-message" ]; then '
         "sleep 0.1; printf 'completed\\n' > \"$2\"; shift 2; else shift; fi\n"
         "done\n"
         f"{body}\nexit {exit_code}\n"
@@ -98,9 +120,17 @@ def test_dry_run_does_not_invoke_fake_executable(tmp_path):
 def test_execution_evidence_contains_objective_traceability(tmp_path):
     init_repo(tmp_path)
     task = Task(
-        "task-001", "Update allowed file", "Update allowed.txt", ["allowed.txt"], [],
-        ["allowed file contains the new value"], ["git diff --check -- allowed.txt"],
-        "low", "Implementer", PlanStatus.READY, ["requirement-file"],
+        "task-001",
+        "Update allowed file",
+        "Update allowed.txt",
+        ["allowed.txt"],
+        [],
+        ["allowed file contains the new value"],
+        ["git diff --check -- allowed.txt"],
+        "low",
+        "Implementer",
+        PlanStatus.READY,
+        ["requirement-file"],
     )
     plan = replace(
         make_plan(tmp_path),
@@ -118,9 +148,16 @@ def test_execution_evidence_contains_objective_traceability(tmp_path):
 def test_resolved_validation_commands_are_sent_to_provider(monkeypatch, tmp_path):
     init_repo(tmp_path)
     task = Task(
-        "task-001", "Update allowed file", "Update allowed.txt", ["allowed.txt"], [],
-        ["allowed file contains the new value"], ["python -c \"assert True\""],
-        "low", "Implementer", PlanStatus.READY,
+        "task-001",
+        "Update allowed file",
+        "Update allowed.txt",
+        ["allowed.txt"],
+        [],
+        ["allowed file contains the new value"],
+        ['python -c "assert True"'],
+        "low",
+        "Implementer",
+        PlanStatus.READY,
     )
     plan = make_plan(tmp_path, task=task)
     captured = {}
@@ -132,14 +169,12 @@ def test_resolved_validation_commands_are_sent_to_provider(monkeypatch, tmp_path
 
     monkeypatch.setattr(CodexAdapter, "build_instruction", capture)
     result = Executor(
-        CodexAdapter(
-            executable=str(fake_codex(tmp_path)), profile=CodexInvocationProfile()
-        )
-    ).execute(
-        plan, "task-001", str(tmp_path), dry_run=False
-    )
+        CodexAdapter(executable=str(fake_codex(tmp_path)), profile=CodexInvocationProfile())
+    ).execute(plan, "task-001", str(tmp_path), dry_run=False)
+    import shlex
+
     assert result.status is ExecutionStatus.COMPLETED
-    assert captured["validation_commands"] == [f"{sys.executable} -c 'assert True'"]
+    assert captured["validation_commands"] == [f"{shlex.quote(sys.executable)} -c 'assert True'"]
 
 
 def test_unverified_invocation_syntax_requires_human(monkeypatch, tmp_path):
@@ -176,9 +211,7 @@ def test_live_execution_from_main_mutates_only_isolated_worktree(tmp_path):
     head_before = git(tmp_path, "rev-parse", "HEAD").stdout.strip()
     worktrees_before = git(tmp_path, "worktree", "list", "--porcelain").stdout
     result = Executor(
-        CodexAdapter(
-            str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile()
-        )
+        CodexAdapter(str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile())
     ).execute(plan, "task-001", str(tmp_path), dry_run=False)
     assert result.status is ExecutionStatus.COMPLETED
     assert git(tmp_path, "rev-parse", "HEAD").stdout.strip() == head_before
@@ -201,9 +234,7 @@ def test_head_drift_before_isolated_worktree_is_fail_closed(monkeypatch, tmp_pat
 
     monkeypatch.setattr(executor_module, "_create_worktree", drift_then_create)
     result = Executor(
-        CodexAdapter(
-            str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile()
-        )
+        CodexAdapter(str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile())
     ).execute(plan, "task-001", str(tmp_path), dry_run=False)
     assert result.status is ExecutionStatus.FAILED
     assert "repository HEAD changed" in result.blocking_issues[0]
@@ -228,9 +259,7 @@ def test_head_drift_during_worktree_creation_is_fail_closed(monkeypatch, tmp_pat
 
     monkeypatch.setattr(executor_module.subprocess, "run", drift_during_add)
     result = Executor(
-        CodexAdapter(
-            str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile()
-        )
+        CodexAdapter(str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile())
     ).execute(plan, "task-001", str(tmp_path), dry_run=False)
     assert result.status is ExecutionStatus.FAILED
     assert "during isolated worktree creation" in result.blocking_issues[0]
@@ -252,9 +281,7 @@ def test_head_drift_before_provider_invocation_is_fail_closed(monkeypatch, tmp_p
 
     monkeypatch.setattr(executor_module, "_create_worktree", create_then_drift)
     result = Executor(
-        CodexAdapter(
-            str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile()
-        )
+        CodexAdapter(str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile())
     ).execute(plan, "task-001", str(tmp_path), dry_run=False)
     assert result.status is ExecutionStatus.FAILED
     assert "before provider invocation" in result.blocking_issues[0]
@@ -272,12 +299,8 @@ def test_plan_branch_and_base_sha_mismatch_is_fail_closed(tmp_path):
 def test_fake_codex_success_is_completed_with_scoped_change(tmp_path):
     init_repo(tmp_path)
     result = Executor(
-        CodexAdapter(
-            str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile()
-        )
-    ).execute(
-        make_plan(tmp_path), "task-001", str(tmp_path), dry_run=False
-    )
+        CodexAdapter(str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile())
+    ).execute(make_plan(tmp_path), "task-001", str(tmp_path), dry_run=False)
     assert result.status is ExecutionStatus.COMPLETED
     assert result.files_changed == ["allowed.txt"]
     assert result.exit_code == 0
@@ -323,9 +346,7 @@ def test_fake_codex_failure_is_reported(tmp_path):
             timeout=2,
             profile=CodexInvocationProfile(),
         )
-    ).execute(
-        make_plan(tmp_path), "task-001", str(tmp_path), dry_run=False
-    )
+    ).execute(make_plan(tmp_path), "task-001", str(tmp_path), dry_run=False)
     assert result.status is ExecutionStatus.FAILED
     assert result.exit_code == 7
 
@@ -335,9 +356,7 @@ def test_timeout_is_reported(tmp_path):
     fake = fake_codex(tmp_path, body="sleep 1")
     result = Executor(
         CodexAdapter(str(fake), timeout=0.01, profile=CodexInvocationProfile())
-    ).execute(
-        make_plan(tmp_path), "task-001", str(tmp_path), dry_run=False
-    )
+    ).execute(make_plan(tmp_path), "task-001", str(tmp_path), dry_run=False)
     assert result.status is ExecutionStatus.FAILED
     assert result.exit_code is None
     assert any("timeout" in item.lower() for item in result.evidence)
@@ -347,12 +366,8 @@ def test_failed_validation_prevents_completed(tmp_path):
     init_repo(tmp_path)
     task = replace(make_plan(tmp_path).tasks[0], validation_commands=["false"])
     result = Executor(
-        CodexAdapter(
-            str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile()
-        )
-    ).execute(
-        make_plan(tmp_path, task=task), "task-001", str(tmp_path), dry_run=False
-    )
+        CodexAdapter(str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile())
+    ).execute(make_plan(tmp_path, task=task), "task-001", str(tmp_path), dry_run=False)
     assert result.status is ExecutionStatus.FAILED
     assert any("validations failed" in issue for issue in result.blocking_issues)
 
@@ -411,9 +426,7 @@ def test_validation_command_timeout_is_reported(tmp_path):
     init_repo(tmp_path)
     task = replace(make_plan(tmp_path).tasks[0], validation_commands=["sleep 1"])
     result = Executor(
-        CodexAdapter(
-            str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile()
-        ),
+        CodexAdapter(str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile()),
         validation_timeout=0.01,
     ).execute(make_plan(tmp_path, task=task), "task-001", str(tmp_path), dry_run=False)
     assert result.status is ExecutionStatus.FAILED
@@ -538,12 +551,8 @@ def test_temporary_worktree_removed_after_success(tmp_path, monkeypatch):
 
     monkeypatch.setattr(executor_module, "_create_worktree", capture)
     result = Executor(
-        CodexAdapter(
-            str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile()
-        )
-    ).execute(
-        make_plan(tmp_path), "task-001", str(tmp_path), dry_run=False
-    )
+        CodexAdapter(str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile())
+    ).execute(make_plan(tmp_path), "task-001", str(tmp_path), dry_run=False)
     assert result.status is ExecutionStatus.COMPLETED
     assert created and not Path(created[0]).exists()
 
@@ -567,9 +576,7 @@ def test_temporary_worktree_removed_after_failure(tmp_path, monkeypatch):
             timeout=2,
             profile=CodexInvocationProfile(),
         )
-    ).execute(
-        make_plan(tmp_path), "task-001", str(tmp_path), dry_run=False
-    )
+    ).execute(make_plan(tmp_path), "task-001", str(tmp_path), dry_run=False)
     assert result.status is ExecutionStatus.FAILED
     assert created and not Path(created[0]).exists()
 
@@ -586,12 +593,8 @@ def test_cleanup_failure_is_reported(tmp_path, monkeypatch):
 
     monkeypatch.setattr(executor_module, "_remove_worktree", report_failure)
     result = Executor(
-        CodexAdapter(
-            str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile()
-        )
-    ).execute(
-        make_plan(tmp_path), "task-001", str(tmp_path), dry_run=False
-    )
+        CodexAdapter(str(fake_codex(tmp_path)), timeout=2, profile=CodexInvocationProfile())
+    ).execute(make_plan(tmp_path), "task-001", str(tmp_path), dry_run=False)
     assert result.status is ExecutionStatus.FAILED
     assert any("cleanup failed" in issue for issue in result.blocking_issues)
 

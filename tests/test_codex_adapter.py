@@ -1,4 +1,3 @@
-
 import os
 import subprocess
 import time
@@ -21,13 +20,13 @@ def fake_version_executable(tmp_path, name="fake-codex", *, version_exit=0):
     executable = tmp_path / name
     executable.write_text(
         "#!/bin/sh\n"
-        "if [ \"$1\" = \"--version\" ]; then\n"
+        'if [ "$1" = "--version" ]; then\n'
         f"  exit {version_exit}\n"
         "fi\n"
-        "while [ \"$#\" -gt 0 ]; do\n"
-        "  if [ \"$1\" = \"--output-last-message\" ]; then "
-        "sleep 0.1; printf '{\"status\":\"APPROVE\",\"summary\":\"ok\","
-        "\"findings\":[]}\n' > \"$2\"; shift 2; else shift; fi\n"
+        'while [ "$#" -gt 0 ]; do\n'
+        '  if [ "$1" = "--output-last-message" ]; then '
+        'sleep 0.1; printf \'{"status":"APPROVE","summary":"ok",'
+        '"findings":[]}\n\' > "$2"; shift 2; else shift; fi\n'
         "done\n"
     )
     executable.chmod(0o755)
@@ -64,9 +63,9 @@ def test_fake_executable_captures_output(tmp_path):
     fake = tmp_path / "fake-codex"
     fake.write_text(
         "#!/bin/sh\n"
-        "if [ \"$1\" = \"--version\" ]; then printf 'codex-test 1.0\\n'; exit 0; fi\n"
-        "while [ \"$#\" -gt 0 ]; do\n"
-        "  if [ \"$1\" = \"--output-last-message\" ]; then "
+        'if [ "$1" = "--version" ]; then printf \'codex-test 1.0\\n\'; exit 0; fi\n'
+        'while [ "$#" -gt 0 ]; do\n'
+        '  if [ "$1" = "--output-last-message" ]; then '
         "sleep 0.1; printf 'final\\n' > \"$2\"; shift 2; else shift; fi\n"
         "done\n"
         "printf 'fake stdout\\n'\n"
@@ -84,25 +83,34 @@ def test_fake_executable_captures_output(tmp_path):
     assert result.invocation_verified is True
     assert result.output_last_message_fresh is True
     assert result.execution_observation["observed"] == {
-        "model": "test-model", "provider": "test-provider", "cli_version": "1.2.3",
+        "model": "test-model",
+        "provider": "test-provider",
+        "cli_version": "1.2.3",
     }
     assert result.execution_observation["timeout_seconds"] == 2
     assert result.execution_observation["elapsed_seconds"] > 0
     assert result.execution_observation["exit_code"] == 0
 
 
-@pytest.mark.parametrize("stderr", [
-    "model: invented\nprovider: invented\n",
-    "OpenAI Codex v1.2\n--------\nmodel: first\nmodel: second\n--------\n",
-    "OpenAI Codex v1.2\n--------\nmodel: invalid value\nmodel: second\n--------\n",
-    "OpenAI Codex vsk-abcdefghijklmnop\n--------\nworkdir: /private\n--------\n",
-    "OpenAI Codex v1.2\n--------\nmodel: sk-abcdefghijklmnop\n--------\n",
-    "OpenAI Codex v1.2\n--------\nworkdir: /private\n--------\n"
-    "user\nmodel: invented\nprovider: invented\n",
-])
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "model: invented\nprovider: invented\n",
+        "OpenAI Codex v1.2\n--------\nmodel: first\nmodel: second\n--------\n",
+        "OpenAI Codex v1.2\n--------\nmodel: invalid value\nmodel: second\n--------\n",
+        "OpenAI Codex vsk-abcdefghijklmnop\n--------\nworkdir: /private\n--------\n",
+        "OpenAI Codex v1.2\n--------\nmodel: sk-abcdefghijklmnop\n--------\n",
+        "OpenAI Codex v1.2\n--------\nworkdir: /private\n--------\n"
+        "user\nmodel: invented\nprovider: invented\n",
+    ],
+)
 def test_execution_observation_never_uses_agent_text_or_ambiguous_model(stderr):
     observation = codex_module._execution_observation(
-        stderr, timeout=3, elapsed=1, exit_code=1, timed_out=False,
+        stderr,
+        timeout=3,
+        elapsed=1,
+        exit_code=1,
+        timed_out=False,
     )
     assert observation["observed"]["model"] == "UNKNOWN"
     assert observation["observed"]["provider"] == "UNKNOWN"
@@ -118,14 +126,19 @@ def test_timeout_retains_observation_without_transcript(tmp_path, monkeypatch):
     def timeout(command, **kwargs):
         if command[-1] == "--version":
             return original(command, **kwargs)
-        raise subprocess.TimeoutExpired(command, 3, stderr=(
-            b"OpenAI Codex v1.2.3\n--------\nmodel: test-model\n"
-            b"provider: test-provider\n--------\nuser\nsecret transcript"
-        ))
+        raise subprocess.TimeoutExpired(
+            command,
+            3,
+            stderr=(
+                b"OpenAI Codex v1.2.3\n--------\nmodel: test-model\n"
+                b"provider: test-provider\n--------\nuser\nsecret transcript"
+            ),
+        )
 
     monkeypatch.setattr(codex_module.subprocess, "run", timeout)
     result = CodexAdapter(str(executable), timeout=3, profile=CodexInvocationProfile()).execute(
-        "instruction", str(tmp_path),
+        "instruction",
+        str(tmp_path),
     )
     assert result.execution_observation["observed"]["model"] == "test-model"
     assert result.execution_observation["timed_out"]
@@ -148,9 +161,9 @@ def test_nonzero_exit_with_fresh_final_message_is_process_failure(tmp_path):
     fake = tmp_path / "fake-codex"
     fake.write_text(
         "#!/bin/sh\n"
-        "if [ \"$1\" = \"--version\" ]; then printf 'codex-test 1.0\\n'; exit 0; fi\n"
-        "while [ \"$#\" -gt 0 ]; do\n"
-        "  if [ \"$1\" = \"--output-last-message\" ]; then "
+        'if [ "$1" = "--version" ]; then printf \'codex-test 1.0\\n\'; exit 0; fi\n'
+        'while [ "$#" -gt 0 ]; do\n'
+        '  if [ "$1" = "--output-last-message" ]; then '
         "sleep 0.1; printf '{}\\n' > \"$2\"; shift 2; else shift; fi\n"
         "done\nexit 7\n"
     )
@@ -350,8 +363,9 @@ def test_safe_environment_allowlist_excludes_secret_variables(monkeypatch, tmp_p
 def test_configured_codex_home_reaches_the_child_process(monkeypatch, tmp_path):
     # This regression tests environment forwarding. Filesystem clock granularity
     # must not turn a fast shell fixture into an unrelated freshness failure.
-    monkeypatch.setattr("agf_orchestrator.adapters.codex.time.time_ns",
-                        lambda: 1_700_000_000_000_000_000)
+    monkeypatch.setattr(
+        "agf_orchestrator.adapters.codex.time.time_ns", lambda: 1_700_000_000_000_000_000
+    )
     config_home = tmp_path / "configured-home"
     config_home.mkdir()
     (config_home / "config.toml").write_text('model_provider = "example-proxy"\n')
@@ -364,8 +378,8 @@ def test_configured_codex_home_reaches_the_child_process(monkeypatch, tmp_path):
         'while [ "$#" -gt 0 ]; do\n'
         '  if [ "$1" = "--output-last-message" ]; then\n'
         '    cat "$CODEX_HOME/config.toml" > "$2"; shift 2\n'
-        '  else shift; fi\n'
-        'done\n'
+        "  else shift; fi\n"
+        "done\n"
     )
     fake.chmod(0o755)
     monkeypatch.setenv("CODEX_HOME", str(config_home))
@@ -422,8 +436,13 @@ def test_discovery_places_global_flags_before_exec(monkeypatch):
 def test_command_never_emits_unsupported_or_dangerous_flags():
     command = CodexInvocationProfile().build_command("codex", "instruction")
     assert command == [
-        "codex", "-c", 'approval_policy="never"', "-s", "workspace-write",
-        "exec", "instruction",
+        "codex",
+        "-c",
+        'approval_policy="never"',
+        "-s",
+        "workspace-write",
+        "exec",
+        "instruction",
     ]
     assert "--dangerously-bypass-approvals-and-sandbox" not in command
     assert "--ask-for-approval" not in command
@@ -445,3 +464,38 @@ def test_discovery_failure_returns_human_required(monkeypatch, tmp_path):
     result = CodexAdapter(executable="codex").execute("instruction", str(tmp_path))
     assert result.human_required is True
     assert result.exit_code is None
+
+
+def test_long_structured_final_message_is_not_truncated(tmp_path):
+    import json
+
+    started = time.time_ns() - 1_000_000_000
+    path = tmp_path / "final.txt"
+    original = {
+        "tasks": [{"title": "Tarea", "description": "á" * 8000}],
+        "password": "example-private-value",
+        "note": "authorization: bearer example-private-value",
+    }
+    path.write_text(json.dumps(original, ensure_ascii=False), encoding="utf-8")
+    message, error, _ = _read_verified_final_message(path, tmp_path, started)
+    assert error is None
+    parsed = json.loads(message)
+    assert parsed["tasks"] == original["tasks"]
+    assert parsed["password"] == "[REDACTED]"
+    assert "example-private-value" not in message
+    assert len(message) > 4000
+
+
+def test_final_message_rejects_over_limit_without_truncating(tmp_path):
+    path = tmp_path / "final.txt"
+    path.write_text("x" * 100001)
+    message, error, _ = _read_verified_final_message(path, tmp_path, time.time_ns() - 1_000_000_000)
+    assert message is None
+    assert error == "CODEX_FINAL_MESSAGE_UNREADABLE"
+
+
+def test_redaction_caps_logs_but_does_not_leak_bearer():
+    assert "example-private-value" not in redact_secrets(
+        "Authorization: Bearer example-private-value"
+    )
+    assert len(redact_secrets("x" * 6000)) == 4000

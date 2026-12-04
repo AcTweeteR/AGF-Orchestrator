@@ -115,11 +115,29 @@ class ModelGatewayProvider:
         except urllib.error.HTTPError as exc:
             ra = exc.headers.get("Retry-After") if exc.headers else None
             ra_suffix = f" (retry_after={ra}s)" if ra else ""
+            body = ""
+            try:
+                raw_body = exc.read(400).decode("utf-8", "replace").strip()
+                if raw_body:
+                    body = f" — {raw_body}"
+            except OSError:
+                pass
             raise ModelGatewayError(
-                f"model gateway HTTP {exc.code}: {exc.reason}{ra_suffix}"
+                f"model gateway HTTP {exc.code}: {exc.reason}{ra_suffix}{body}"
+            ) from exc
+        except TimeoutError as exc:
+            raise ModelGatewayError(
+                f"model gateway request timed out after {timeout:.0f}s"
             ) from exc
         except (ValueError, OSError) as exc:
-            raise ModelGatewayError("model gateway request failed") from exc
+            detail = str(exc).strip()
+            if "timed out" in detail.lower():
+                raise ModelGatewayError(
+                    f"model gateway request timed out after {timeout:.0f}s"
+                ) from exc
+            raise ModelGatewayError(
+                f"model gateway request failed ({type(exc).__name__}: {detail[:180]})"
+            ) from exc
         if not isinstance(value, dict):
             raise ModelGatewayError("gateway returned non-object payload")
         return value
@@ -166,6 +184,7 @@ class ModelGatewayProvider:
         eligible_models: frozenset[str],
         verified_zero_cost: bool = False,
         max_output_tokens: int = 2400,
+        timeout: float = 90.0,
     ) -> GatewayResult:
         if not model or model == "auto" or model not in eligible_models:
             raise ModelGatewayError("requested model is not AGF-approved")
@@ -194,7 +213,7 @@ class ModelGatewayProvider:
             # sufficient: Qwen spends the entire output limit on reasoning.
             payload["reasoning_effort"] = "none"
         t0 = time.monotonic()
-        response = self._read("/v1/chat/completions", payload)
+        response = self._read("/v1/chat/completions", payload, timeout=timeout)
         latency_ms = round((time.monotonic() - t0) * 1000.0, 2)
         effective = response.get("model")
         # Upstream provider passthrough (e.g. ollama/, ddgw/) reports the bare upstream model name.

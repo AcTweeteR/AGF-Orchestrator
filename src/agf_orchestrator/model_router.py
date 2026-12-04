@@ -15,6 +15,7 @@ from typing import Any, Sequence
 from urllib.request import Request, urlopen
 
 from .recovery import CircuitBreaker, RecoveryAction, classify_error
+from .sqlite_runtime import connect_state
 
 
 def infer_task_type(
@@ -277,10 +278,7 @@ def default_zero_cost_candidates() -> list[ProviderCandidate]:
 
 
 class ModelRouter:
-    (
-        'Multi-factor model router with fail-closed 0-EUR policy, shared quota groups, and '
-        'escalation.'
-    )
+    """Multi-factor model router with 0-EUR policy, shared quota groups, and escalation."""
 
     def __init__(
         self,
@@ -304,10 +302,7 @@ class ModelRouter:
     def refresh_dynamic_models(
         self, services: dict[str, Any] | None = None
     ) -> list[ProviderCandidate]:
-        (
-            'Refresh local Ollama and LM Studio candidates dynamically while preserving '
-            '0-EUR policy.'
-        )
+        """Refresh local Ollama and LM Studio candidates while preserving 0-EUR policy."""
         base = default_zero_cost_candidates()
         discovered, installed_ollama = discover_local_candidates(services)
         if installed_ollama is not None:
@@ -335,9 +330,7 @@ class ModelRouter:
         self._disabled_providers.discard(provider_id)
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        return conn
+        return connect_state(self.db_path, wal=False, timeout=10.0)
 
     def _init_db(self) -> None:
         with self._connect() as conn:
@@ -430,8 +423,9 @@ class ModelRouter:
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO quota_suspensions (quota_group, suspended_until_epoch,
-                    retry_after_seconds, reason, updated_at)
+                INSERT INTO quota_suspensions (
+                    quota_group, suspended_until_epoch, retry_after_seconds, reason, updated_at
+                )
                 VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(quota_group) DO UPDATE SET
                     suspended_until_epoch=excluded.suspended_until_epoch,
@@ -449,10 +443,8 @@ class ModelRouter:
         expired: list[str] = []
         with self._connect() as conn:
             rows = conn.execute(
-                (
-                    'SELECT quota_group, suspended_until_epoch, retry_after_seconds, reason '
-                    'FROM quota_suspensions'
-                )
+                "SELECT quota_group, suspended_until_epoch, "
+                "retry_after_seconds, reason FROM quota_suspensions"
             ).fetchall()
             for r in rows:
                 qg = r["quota_group"]
@@ -513,10 +505,8 @@ class ModelRouter:
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                (
-                    'SELECT successes, failures, avg_latency_ms FROM provider_stats WHERE '
-                    'provider_id = ?'
-                ),
+                "SELECT successes, failures, avg_latency_ms "
+                "FROM provider_stats WHERE provider_id = ?",
                 (candidate.provider_id,),
             ).fetchone()
             succ = (row["successes"] if row else 0) + (1 if success else 0)
@@ -548,8 +538,9 @@ class ModelRouter:
             treg = (trow["regressions"] if trow else 0) + (1 if regression else 0)
             conn.execute(
                 """
-                INSERT INTO task_type_stats (provider_id, task_type, successes, failures,
-                    retries, total_ms, regressions)
+                INSERT INTO task_type_stats (
+                    provider_id, task_type, successes, failures, retries, total_ms, regressions
+                )
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(provider_id, task_type) DO UPDATE SET
                     successes=excluded.successes,
@@ -565,10 +556,8 @@ class ModelRouter:
     def task_type_performance(self, provider_id: str, task_type: str) -> tuple[float, int, float]:
         with self._connect() as conn:
             row = conn.execute(
-                (
-                    'SELECT successes, failures, total_ms FROM task_type_stats WHERE '
-                    'provider_id=? AND task_type=?'
-                ),
+                "SELECT successes, failures, total_ms "
+                "FROM task_type_stats WHERE provider_id=? AND task_type=?",
                 (provider_id, task_type),
             ).fetchone()
         count = (row["successes"] + row["failures"]) if row else 0
@@ -579,10 +568,8 @@ class ModelRouter:
     def task_type_success_rate(self, provider_id: str, task_type: str) -> tuple[float, int]:
         with self._connect() as conn:
             row = conn.execute(
-                (
-                    'SELECT successes, failures FROM task_type_stats WHERE provider_id = ? '
-                    'AND task_type = ?'
-                ),
+                "SELECT successes, failures "
+                "FROM task_type_stats WHERE provider_id = ? AND task_type = ?",
                 (provider_id, task_type),
             ).fetchone()
         if not row:
@@ -596,10 +583,8 @@ class ModelRouter:
         """Return per-provider and per-task-type historical efficiency telemetry."""
         with self._connect() as conn:
             prows = conn.execute(
-                (
-                    'SELECT provider_id, successes, failures, avg_latency_ms FROM '
-                    'provider_stats ORDER BY provider_id'
-                )
+                "SELECT provider_id, successes, failures, avg_latency_ms "
+                "FROM provider_stats ORDER BY provider_id"
             ).fetchall()
             trows = conn.execute(
                 """
@@ -735,8 +720,8 @@ class ModelRouter:
                 tt_rate, tt_n = hist, 0
 
             cap = 0.5 * c.coding_score + 0.5 * c.reasoning_score
-            # Prefer local zero-footprint models on TIER_1/TIER_2 unless task_type evidence shows
-            # struggles
+            # Prefer local zero-footprint models on TIER_1/TIER_2
+            # unless task_type evidence shows struggles.
             local_bonus = (
                 0.12 if (c.privacy == PrivacyClass.LOCAL_ONLY and tier <= TaskTier.TIER_2) else 0.0
             )

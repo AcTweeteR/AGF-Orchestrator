@@ -18,6 +18,7 @@ class ErrorCategory(StrEnum):
     PROCESS_CRASH = "process_crash"
     AUTH_ERROR = "auth_error"
     CONTEXT_OVERFLOW = "context_overflow"
+    INVALID_REQUEST = "invalid_request"
     MODEL_UNAVAILABLE = "model_unavailable"
     INVALID_RESPONSE = "invalid_response"
     TOOL_FAILURE = "tool_failure"
@@ -70,10 +71,24 @@ def classify_error(
             ErrorCategory.AUTH_ERROR, False, RecoveryAction.HUMAN_REQUIRED, message
         )
     if any(
-        k in low for k in ("context length", "context_length_exceeded", "max_tokens", "token limit")
+        k in low
+        for k in (
+            "context length",
+            "context_length_exceeded",
+            "max_tokens",
+            "token limit",
+            "exceeds the available context size",
+            "context size",
+            "prompt is too long",
+            "too many tokens",
+        )
     ):
         return ClassifiedError(
             ErrorCategory.CONTEXT_OVERFLOW, True, RecoveryAction.COMPACT_AND_RETRY, message
+        )
+    if http_status == 400 or any(k in low for k in ("http error 400", "http 400", "bad request")):
+        return ClassifiedError(
+            ErrorCategory.INVALID_REQUEST, True, RecoveryAction.FALLBACK_PROVIDER, message
         )
     if any(k in low for k in ("model not found", "model_not_found", "model unavailable", "404")):
         return ClassifiedError(

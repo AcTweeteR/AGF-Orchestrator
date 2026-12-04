@@ -1,7 +1,4 @@
-(
-    'Tests for MissionSupervisor, duplicate lock protection, and controlled fault-injection '
-    'recovery.'
-)
+"""Tests for MissionSupervisor, duplicate locks, and fault-injection recovery."""
 
 from __future__ import annotations
 
@@ -100,7 +97,9 @@ def test_supervisor_leaves_active_plan_to_its_planner(
     assert store.get_mission(mission.mission_id).status == MissionStatus.READY
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="executes project tests under macOS Seatbelt")
+@pytest.mark.skipif(
+    sys.platform != "darwin", reason="executes project tests under macOS Seatbelt"
+)
 def test_sigkill_crash_and_dirty_worktree_auto_recovered(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"
     repo = tmp_path / "repo"
@@ -155,7 +154,9 @@ def test_sigkill_crash_and_dirty_worktree_auto_recovered(tmp_path: Path) -> None
     assert "def add(a, b):" in (repo / "app.py").read_text(encoding="utf-8")
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="executes project tests under macOS Seatbelt")
+@pytest.mark.skipif(
+    sys.platform != "darwin", reason="executes project tests under macOS Seatbelt"
+)
 def test_controlled_fault_injection_outage_invalid_json_and_failing_test(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"
     repo = tmp_path / "repo"
@@ -205,10 +206,8 @@ def test_controlled_fault_injection_outage_invalid_json_and_failing_test(tmp_pat
             )
             return True, "wrote failing test"
         (root / "tests" / "test_app.py").write_text(
-            (
-                'from app import add\nfrom sub import sub\n\ndef test_both():\n    assert add(1, '
-                '2) == 3\n    assert sub(5, 2) == 3\n'
-            ),
+            "from app import add\nfrom sub import sub\n\n"
+            "def test_both():\n    assert add(1, 2) == 3\n    assert sub(5, 2) == 3\n",
             encoding="utf-8",
         )
         return True, "fixed test"
@@ -228,10 +227,8 @@ def test_controlled_fault_injection_outage_invalid_json_and_failing_test(tmp_pat
     [
         ('{"summary":"looks good"}', "invalid"),
         (
-            (
-                '{"verdict":"CHANGES_REQUIRED","findings":[{"severity":"P1","description":"su'
-                'btract is missing"}],"criteria":[]}'
-            ),
+            '{"verdict":"CHANGES_REQUIRED","findings":'
+            '[{"severity":"P1","description":"subtract is missing"}],"criteria":[]}',
             "rejected",
         ),
     ],
@@ -520,3 +517,32 @@ def test_final_review_timeout_resumes_with_alternate_and_preserves_evidence(tmp_
         ev for ev in original if ev.kind == "review_verdict_1"
     ]
     assert store.verify_completion(mid)[0]
+
+
+def test_recovery_does_not_repeat_unreconciled_task_commit(tmp_path):
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    sup = MissionSupervisor(tmp_path / "state")
+    s = sup.store
+    m = s.create_mission(objective="preserve commit", repository=str(repo))
+    s.transition(m.mission_id, MissionStatus.READY, reason="ready")
+    s.transition(m.mission_id, MissionStatus.RUNNING, reason="running")
+    s.upsert_task(
+        m.mission_id,
+        task_id="t01",
+        title="task",
+        status=MissionTaskStatus.IN_PROGRESS,
+        allowed_paths=["app.py"],
+    )
+    (repo / "app.py").write_text("def add(a,b): return a+b\n")
+    subprocess.run(["git", "-C", str(repo), "add", "app.py"], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", f"agf({m.mission_id}): t01 - task"],
+        check=True,
+        capture_output=True,
+    )
+    head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"])
+    result = sup.recover_abandoned_missions(auto_resume=False)
+    assert result[0]["action"] == "halted_unreconciled_commit"
+    assert s.get_mission(m.mission_id).status == MissionStatus.HUMAN_REQUIRED
+    assert subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"]) == head
