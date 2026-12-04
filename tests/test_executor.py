@@ -138,8 +138,9 @@ def test_resolved_validation_commands_are_sent_to_provider(monkeypatch, tmp_path
     ).execute(
         plan, "task-001", str(tmp_path), dry_run=False
     )
+    import shlex
     assert result.status is ExecutionStatus.COMPLETED
-    assert captured["validation_commands"] == [f"{sys.executable} -c 'assert True'"]
+    assert captured["validation_commands"] == [f"{shlex.quote(sys.executable)} -c 'assert True'"]
 
 
 def test_unverified_invocation_syntax_requires_human(monkeypatch, tmp_path):

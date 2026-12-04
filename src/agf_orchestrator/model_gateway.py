@@ -16,8 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
-from urllib.request import HTTPCookieProcessor, Request, build_opener
-from urllib.request import urlopen as _stdlib_urlopen
+from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen as _stdlib_urlopen
 
 urlopen = _stdlib_urlopen
 
@@ -115,11 +114,21 @@ class ModelGatewayProvider:
         except urllib.error.HTTPError as exc:
             ra = exc.headers.get("Retry-After") if exc.headers else None
             ra_suffix = f" (retry_after={ra}s)" if ra else ""
-            raise ModelGatewayError(
-                f"model gateway HTTP {exc.code}: {exc.reason}{ra_suffix}"
-            ) from exc
+            body = ""
+            try:
+                raw_body = exc.read(400).decode("utf-8", "replace").strip()
+                if raw_body:
+                    body = f" — {raw_body}"
+            except OSError:
+                pass
+            raise ModelGatewayError(f"model gateway HTTP {exc.code}: {exc.reason}{ra_suffix}{body}") from exc
+        except TimeoutError as exc:
+            raise ModelGatewayError(f"model gateway request timed out after {timeout:.0f}s") from exc
         except (ValueError, OSError) as exc:
-            raise ModelGatewayError("model gateway request failed") from exc
+            detail = str(exc).strip()
+            if "timed out" in detail.lower():
+                raise ModelGatewayError(f"model gateway request timed out after {timeout:.0f}s") from exc
+            raise ModelGatewayError(f"model gateway request failed ({type(exc).__name__}: {detail[:180]})") from exc
         if not isinstance(value, dict):
             raise ModelGatewayError("gateway returned non-object payload")
         return value
@@ -136,7 +145,11 @@ class ModelGatewayProvider:
 
     def list_zero_cost_models(self) -> list[str]:
         """Return only explicitly verified local Ollama models from OmniRoute catalog."""
-        return [mid for mid in self.catalog() if mid.startswith(VERIFIED_OMNIROUTE_PREFIXES)]
+        return [
+            mid
+            for mid in self.catalog()
+            if mid.startswith(VERIFIED_OMNIROUTE_PREFIXES)
+        ]
 
     def provider_health_summary(self) -> dict[str, Any]:
         healthy = False
@@ -166,13 +179,12 @@ class ModelGatewayProvider:
         eligible_models: frozenset[str],
         verified_zero_cost: bool = False,
         max_output_tokens: int = 2400,
+        timeout: float = 90.0,
     ) -> GatewayResult:
         if not model or model == "auto" or model not in eligible_models:
             raise ModelGatewayError("requested model is not AGF-approved")
         if not model.startswith(VERIFIED_OMNIROUTE_PREFIXES):
-            raise ModelGatewayError(
-                "indirect omniroute provider is not verified zero-cost and authorized"
-            )
+            raise ModelGatewayError("indirect omniroute provider is not verified zero-cost and authorized")
         if not verified_zero_cost:
             raise ModelGatewayError("zero-cost model eligibility evidence missing")
         if not messages:
@@ -194,7 +206,7 @@ class ModelGatewayProvider:
             # sufficient: Qwen spends the entire output limit on reasoning.
             payload["reasoning_effort"] = "none"
         t0 = time.monotonic()
-        response = self._read("/v1/chat/completions", payload)
+        response = self._read("/v1/chat/completions", payload, timeout=timeout)
         latency_ms = round((time.monotonic() - t0) * 1000.0, 2)
         effective = response.get("model")
         # Upstream provider passthrough (e.g. ollama/, ddgw/) reports the bare upstream model name.

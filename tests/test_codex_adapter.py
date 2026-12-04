@@ -445,3 +445,37 @@ def test_discovery_failure_returns_human_required(monkeypatch, tmp_path):
     result = CodexAdapter(executable="codex").execute("instruction", str(tmp_path))
     assert result.human_required is True
     assert result.exit_code is None
+
+
+def test_long_structured_final_message_is_not_truncated(tmp_path):
+    import json
+    started = time.time_ns() - 1_000_000_000
+    path = tmp_path / "final.txt"
+    original = {"tasks": [{"title": "Tarea", "description": "á" * 8000}],
+                "password": "example-private-value",
+                "note": "authorization: bearer example-private-value"}
+    path.write_text(json.dumps(original, ensure_ascii=False), encoding="utf-8")
+    message, error, _ = _read_verified_final_message(path, tmp_path, started)
+    assert error is None
+    parsed = json.loads(message)
+    assert parsed["tasks"] == original["tasks"]
+    assert parsed["password"] == "[REDACTED]"
+    assert "example-private-value" not in message
+    assert len(message) > 4000
+
+
+def test_final_message_rejects_over_limit_without_truncating(tmp_path):
+    path = tmp_path / "final.txt"
+    path.write_text("x" * 100001)
+    message, error, _ = _read_verified_final_message(
+        path, tmp_path, time.time_ns() - 1_000_000_000
+    )
+    assert message is None
+    assert error == "CODEX_FINAL_MESSAGE_UNREADABLE"
+
+
+def test_redaction_caps_logs_but_does_not_leak_bearer():
+    assert "example-private-value" not in redact_secrets(
+        "Authorization: Bearer example-private-value"
+    )
+    assert len(redact_secrets("x" * 6000)) == 4000

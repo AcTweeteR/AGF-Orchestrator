@@ -1,7 +1,4 @@
-(
-    'Runtime Security Guard: OS-enforced worktree scope, symlink-escape blocking, deep '
-    'command & env sanitization.'
-)
+"""Runtime Security Guard: OS-enforced worktree scope, symlink-escape blocking, deep command & env sanitization."""
 
 from __future__ import annotations
 
@@ -57,14 +54,9 @@ class CommandCheck:
 
 
 def validate_command(command: str, *, allow_inline_interpreter: bool = False) -> CommandCheck:
-    (
-        'Fail-closed command validator inspecting chained segments, interpreters, and '
-        'forbidden targets.'
-    )
+    """Fail-closed command validator inspecting chained segments, interpreters, and forbidden targets."""
     if "$(" in command or "`" in command:
-        return CommandCheck(
-            False, "blocked by security policy: command substitution ($() / backticks) denied"
-        )
+        return CommandCheck(False, "blocked by security policy: command substitution ($() / backticks) denied")
     segments = [seg.strip() for seg in _CHAIN_SPLIT.split(command) if seg.strip()]
     if not segments:
         return CommandCheck(False, "empty command")
@@ -73,45 +65,21 @@ def validate_command(command: str, *, allow_inline_interpreter: bool = False) ->
             if pat.search(seg):
                 return CommandCheck(False, f"blocked by security policy: matched {pat.pattern}")
         if not allow_inline_interpreter and _INTERPRETER_INLINE_PATTERN.search(seg):
-            return CommandCheck(
-                False, "blocked by security policy: inline interpreter execution (-c/-e) denied"
-            )
+            return CommandCheck(False, "blocked by security policy: inline interpreter execution (-c/-e) denied")
     return CommandCheck(True, "ok")
 
 
-_SENSITIVE_PATH_PARTS = frozenset(
-    {
-        ".git",
-        ".venv",
-        "node_modules",
-        "__pycache__",
-        ".pytest_cache",
-        ".agf-worktrees",
-        ".aws",
-        ".ssh",
-        ".gnupg",
-        ".codex",
-        ".claude",
-        ".gemini",
-        ".opencode",
-        "credentials",
-        "credentials.json",
-        "auth.json",
-        "secrets.json",
-        "secrets.env",
-        ".npmrc",
-        ".pypirc",
-        ".netrc",
-    }
-)
+_SENSITIVE_PATH_PARTS = frozenset({
+    ".git", ".venv", "node_modules", "__pycache__", ".pytest_cache", ".agf-worktrees",
+    ".aws", ".ssh", ".gnupg", ".codex", ".claude", ".gemini", ".opencode", "credentials",
+    "credentials.json", "auth.json", "secrets.json", "secrets.env", ".npmrc", ".pypirc", ".netrc",
+})
 
 
 def sensitive_project_path(relative: str | Path) -> bool:
     return any(
-        part.casefold() in _SENSITIVE_PATH_PARTS
-        or part.casefold().startswith((".env.", ".env-"))
-        or part.casefold() == ".env"
-        or part.casefold().endswith((".pem", ".p12", ".pfx", ".key"))
+        part.casefold() in _SENSITIVE_PATH_PARTS or part.casefold().startswith((".env.", ".env-"))
+        or part.casefold() == ".env" or part.casefold().endswith((".pem", ".p12", ".pfx", ".key"))
         for part in Path(relative).parts
     )
 
@@ -121,11 +89,7 @@ def verify_no_symlink_escape(repo_root: str | Path) -> list[str]:
     root = Path(repo_root).resolve()
     escapes: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = [
-            name
-            for name in dirnames
-            if name not in {".git", ".venv", "node_modules", ".agf-worktrees", ".build"}
-        ]
+        dirnames[:] = [name for name in dirnames if name not in {".git", ".venv", "node_modules", ".agf-worktrees", ".build"}]
         for name in list(dirnames) + list(filenames):
             p = Path(dirpath) / name
             if p.is_symlink():
@@ -172,10 +136,7 @@ def enforce_worktree_scope(
     *,
     auto_revert: bool = True,
 ) -> list[str]:
-    (
-        'Post-subprocess OS/Git check: detects & reverts any edits outside allowed_paths or '
-        'symlink escapes.'
-    )
+    """Post-subprocess OS/Git check: detects & reverts any edits outside allowed_paths or symlink escapes."""
     root = Path(repo_root).resolve()
     verify_no_symlink_escape(root)
     status = subprocess.run(
@@ -192,11 +153,7 @@ def enforce_worktree_scope(
         rel_path = line[3:].strip().strip('"')
         if " -> " in rel_path:
             rel_path = rel_path.split(" -> ", 1)[1].strip('"')
-        if (
-            rel_path.startswith(".pytest_cache")
-            or "/__pycache__/" in rel_path
-            or rel_path.startswith("__pycache__")
-        ):
+        if rel_path.startswith(".pytest_cache") or "/__pycache__/" in rel_path or rel_path.startswith("__pycache__"):
             continue
         touched.append(rel_path)
         try:
@@ -208,7 +165,6 @@ def enforce_worktree_scope(
                     target = root / rel_path
                     if target.is_dir() and not target.is_symlink():
                         import shutil
-
                         shutil.rmtree(target, ignore_errors=True)
                     else:
                         target.unlink(missing_ok=True)
@@ -220,8 +176,7 @@ def enforce_worktree_scope(
                     )
     if violations:
         raise SecurityViolationError(
-            f"subprocess modified paths outside allowed_paths (reverted={auto_revert}): "
-            f"{', '.join(violations)}"
+            f"subprocess modified paths outside allowed_paths (reverted={auto_revert}): {', '.join(violations)}"
         )
     return touched
 
@@ -280,14 +235,9 @@ def build_seatbelt_profile(
     """Build a macOS sandbox-exec SBPL profile isolating reads/writes to repo_root and temp dirs."""
     lines = ["(version 1)", "(allow default)"]
     if loopback_only:
-        lines.extend(
-            [
-                "(deny network*)",
-                '(allow network-outbound (remote ip "localhost:*"))',
-                '(allow network-inbound (local ip "localhost:*"))',
-                '(allow network-bind (local ip "localhost:*"))',
-            ]
-        )
+        lines.extend(['(deny network*)', '(allow network-outbound (remote ip "localhost:*"))',
+                      '(allow network-inbound (local ip "localhost:*"))',
+                      '(allow network-bind (local ip "localhost:*"))'])
     write_allows: list[Path] = [
         repo_root.resolve(),
         Path("/dev"),
@@ -297,11 +247,55 @@ def build_seatbelt_profile(
     for wp in write_allows:
         lines.append(f'(allow file-write* (subpath "{_sbpl_quote(wp)}"))')
 
+    resolved_repo = repo_root.resolve()
+    cred_denied = {
+        (Path.home() / ".ssh").resolve(strict=False),
+        (Path.home() / ".config" / "antigravity").resolve(strict=False),
+        (Path.home() / ".omniroute").resolve(strict=False),
+    }
+    explicit_denied = {Path(p).resolve(strict=False) for p in denied_paths}
     all_denied = [*default_denied_paths(), *(Path(p) for p in denied_paths)]
+    repo_reallow_needed = False
+    reallow_ancestors: list[Path] = []
     for dp in all_denied:
+        dp_res = dp.resolve(strict=False)
         q = _sbpl_quote(dp)
         lines.append(f'(deny file-read* file-write* (subpath "{q}"))')
         lines.append(f'(deny file-read* file-write* (literal "{q}"))')
+        if (
+            dp_res not in cred_denied
+            and dp_res not in explicit_denied
+            and resolved_repo.is_relative_to(dp_res)
+        ):
+            repo_reallow_needed = True
+            cur = resolved_repo.parent
+            while cur != dp_res and cur != cur.parent:
+                reallow_ancestors.append(cur)
+                cur = cur.parent
+            reallow_ancestors.append(dp_res)
+
+    if repo_reallow_needed:
+        for anc in dict.fromkeys(reallow_ancestors):
+            lines.append(f'(allow file-read-metadata (literal "{_sbpl_quote(anc)}"))')
+        rq = _sbpl_quote(resolved_repo)
+        lines.append(f'(allow file-read* file-write* (literal "{rq}"))')
+        lines.append(f'(allow file-read* file-write* (subpath "{rq}"))')
+        # If repo_root is a git worktree, allow reading/writing its linked gitdir
+        git_marker = resolved_repo / ".git"
+        if git_marker.is_file():
+            try:
+                raw_gd = git_marker.read_text(encoding="utf-8", errors="ignore").strip()
+                if raw_gd.startswith("gitdir:"):
+                    gd_path = Path(raw_gd.split(":", 1)[1].strip())
+                    if not gd_path.is_absolute():
+                        gd_path = (resolved_repo / gd_path).resolve(strict=False)
+                    else:
+                        gd_path = gd_path.resolve(strict=False)
+                    if not any(gd_path.is_relative_to(c) for c in cred_denied):
+                        gq = _sbpl_quote(gd_path)
+                        lines.append(f'(allow file-read* file-write* (subpath "{gq}"))')
+            except OSError:
+                pass
     # Never allow subordinate processes to write AGF security/routing/policy modules
     pkg_dir = Path(__file__).resolve().parent
     for protected in (pkg_dir, Path.home() / ".agf-orchestrator" / "v2_policy.json"):
@@ -348,21 +342,15 @@ class PolicyIntegrityGuard:
 
     MAX_ALLOWED_COST_EUR = 0.0
 
-    def __init__(
-        self, module_paths: Sequence[Path] | None = None, *, state_dir: Path | None = None
-    ):
+    def __init__(self, module_paths: Sequence[Path] | None = None, *, state_dir: Path | None = None):
         pkg_dir = Path(__file__).resolve().parent
-        self.paths = (
-            list(module_paths)
-            if module_paths is not None
-            else [
-                pkg_dir / "security_guard.py",
-                pkg_dir / "model_router.py",
-                pkg_dir / "model_gateway.py",
-                pkg_dir / "mission_supervisor.py",
-                pkg_dir / "adapters" / "opencode.py",
-            ]
-        )
+        self.paths = list(module_paths) if module_paths is not None else [
+            pkg_dir / "security_guard.py",
+            pkg_dir / "model_router.py",
+            pkg_dir / "model_gateway.py",
+            pkg_dir / "mission_supervisor.py",
+            pkg_dir / "adapters" / "opencode.py",
+        ]
         if state_dir is not None:
             policy_p = Path(state_dir).expanduser().resolve() / "v2_policy.json"
             if policy_p.is_file():

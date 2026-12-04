@@ -127,31 +127,15 @@ class OpenCodeAdapter(CodexAdapter):
         else:
             probe_writes.append(Path.home() / ".local" / "share" / "opencode")
         try:
-            version = run_sandboxed_subprocess(
-                [exe, "--version"],
-                cwd=worktree,
-                env=probe_env,
-                timeout=8,
-                allowed_write_dirs=probe_writes,
-                extra_denied_paths=self.extra_denied_paths,
-                loopback_only=local,
-            )
-            match = (
-                re.fullmatch(
-                    r"(?:opencode\s+)?v?([12])\.\d+\.\d+(?:[-+][\w.-]+)?",
-                    version.stdout.strip(),
-                    re.I,
-                )
-                if version.returncode == 0
-                else None
-            )
+            version = run_sandboxed_subprocess([exe, "--version"], cwd=worktree, env=probe_env, timeout=8,
+                                               allowed_write_dirs=probe_writes, extra_denied_paths=self.extra_denied_paths,
+                                               loopback_only=local)
+            match = re.fullmatch(r"(?:opencode\s+)?v?([12])\.\d+\.\d+(?:[-+][\w.-]+)?", version.stdout.strip(), re.I) if version.returncode == 0 else None
         except (OSError, SecurityViolationError, subprocess.SubprocessError):
             match = None
         if match is None:
             message = "unsupported or undetectable OpenCode CLI version"
-            self.last_session = OpenCodeSessionState(
-                None, "opencode", self.model, self.quota_group, 126, "model_unavailable"
-            )
+            self.last_session = OpenCodeSessionState(None, "opencode", self.model, self.quota_group, 126, "model_unavailable")
             return CodexProcessResult("", 126, "", message, transport_error=message)
         major = int(match.group(1))
         cmd = [exe, "run", "--auto", "--model", self.model, "--format", "json"]
@@ -164,22 +148,22 @@ class OpenCodeAdapter(CodexAdapter):
         cmd.append(instruction)
 
         home = Path.home()
+        if self._local_config is None:
+            self._local_config = tempfile.TemporaryDirectory(prefix="agf-opencode-", dir="/private/tmp")
+        isolated = Path(self._local_config.name).resolve()
         allowed_dirs = [
             home / ".local" / "share" / "opencode",
             home / ".local" / "state" / "opencode",
             home / ".cache" / "opencode",
-            Path("/private/tmp"),
+            isolated,
         ]
-        safe_env = build_sanitized_env(
-            {
-                k: os.environ[k]
-                for k in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME")
-                if k in os.environ
-            }
-        )
+        safe_env = build_sanitized_env({
+            k: os.environ[k]
+            for k in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME")
+            if k in os.environ
+        })
+        safe_env["TMPDIR"] = str(isolated)
         if local:
-            assert self._local_config is not None
-            isolated = Path(self._local_config.name)
             for kind in ("CONFIG", "DATA", "STATE", "CACHE"):
                 directory = isolated / kind.lower()
                 directory.mkdir(exist_ok=True)
@@ -187,19 +171,11 @@ class OpenCodeAdapter(CodexAdapter):
             config_dir = isolated / "config" / "opencode"
             config_dir.mkdir(exist_ok=True)
             config = config_dir / "opencode.json"
-            config.write_text(
-                json.dumps(build_opencode_ollama_config(models=(self.model[7:],), major=major))
-            )
-            safe_env.update(
-                OPENCODE_CONFIG=str(config),
-                OPENCODE_DISABLE_AUTOUPDATE="true",
-                OPENCODE_DISABLE_MODELS_FETCH="true",
-                OPENCODE_DISABLE_FREE_MODELS="true",
-                OPENCODE_DISABLE_PROJECT_CONFIG="true",
-                OPENCODE_CONFIG_PROJECT_DISABLE="true",
-                OPENCODE_DISABLE_CLAUDE_CODE="true",
-                TMPDIR=str(isolated),
-            )
+            config.write_text(json.dumps(build_opencode_ollama_config(models=(self.model[7:],), major=major)))
+            safe_env.update(OPENCODE_CONFIG=str(config), OPENCODE_DISABLE_AUTOUPDATE="true",
+                            OPENCODE_DISABLE_MODELS_FETCH="true", OPENCODE_DISABLE_FREE_MODELS="true",
+                            OPENCODE_DISABLE_PROJECT_CONFIG="true", OPENCODE_CONFIG_PROJECT_DISABLE="true",
+                            OPENCODE_DISABLE_CLAUDE_CODE="true", TMPDIR=str(isolated))
             allowed_dirs = [isolated]
 
         try:
@@ -249,19 +225,13 @@ class OpenCodeAdapter(CodexAdapter):
                     session_id = evt["sessionID"]
                 if isinstance(evt, dict) and isinstance(evt.get("text"), str):
                     messages.append(evt["text"])
-                if (
-                    isinstance(evt, dict)
-                    and evt.get("type") == "text"
-                    and isinstance(evt.get("part"), dict)
-                ):
+                if isinstance(evt, dict) and evt.get("type") == "text" and isinstance(evt.get("part"), dict):
                     if isinstance(evt["part"].get("text"), str):
                         messages.append(evt["part"]["text"])
                 if isinstance(evt, dict) and evt.get("type") == "error":
                     err_obj = evt.get("error") if isinstance(evt.get("error"), dict) else {}
                     effective_rc = int(err_obj.get("status") or 1)
-                    json_err_msg = str(
-                        err_obj.get("message") or evt.get("message") or "opencode error"
-                    )
+                    json_err_msg = str(err_obj.get("message") or evt.get("message") or "opencode error")
                     if isinstance(err_obj.get("retryAfterMs"), (int, float)):
                         retry_after_s = round(float(err_obj["retryAfterMs"]) / 1000.0, 2)
                         json_err_msg = f"{json_err_msg} (retry_after={retry_after_s}s)"
@@ -271,11 +241,7 @@ class OpenCodeAdapter(CodexAdapter):
         err_cat: str | None = None
         err_text = json_err_msg or proc.stderr or proc.stdout
         if effective_rc != 0:
-            classified = classify_error(
-                err_text,
-                exit_code=effective_rc,
-                http_status=effective_rc if effective_rc >= 400 else None,
-            )
+            classified = classify_error(err_text, exit_code=effective_rc, http_status=effective_rc if effective_rc >= 400 else None)
             err_cat = classified.category.value
 
         self.last_session = OpenCodeSessionState(
