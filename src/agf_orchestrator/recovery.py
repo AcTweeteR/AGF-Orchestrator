@@ -43,43 +43,91 @@ class ClassifiedError:
     message: str
 
 
-def classify_error(message: str, *, exit_code: int | None = None, http_status: int | None = None) -> ClassifiedError:
+def classify_error(
+    message: str, *, exit_code: int | None = None, http_status: int | None = None
+) -> ClassifiedError:
     """Classify runtime/provider errors into structured recovery actions."""
     low = (message or "").lower()
     if http_status == 429 or "429" in low or "too many requests" in low:
-        return ClassifiedError(ErrorCategory.HTTP_429, True, RecoveryAction.FALLBACK_PROVIDER, message)
+        return ClassifiedError(
+            ErrorCategory.HTTP_429, True, RecoveryAction.FALLBACK_PROVIDER, message
+        )
     if http_status == 503 or "503" in low or "service unavailable" in low:
-        return ClassifiedError(ErrorCategory.HTTP_503, True, RecoveryAction.RETRY_WITH_BACKOFF, message)
+        return ClassifiedError(
+            ErrorCategory.HTTP_503, True, RecoveryAction.RETRY_WITH_BACKOFF, message
+        )
     if any(k in low for k in ("quota", "insufficient_quota", "billing", "credit", "usage limit")):
-        return ClassifiedError(ErrorCategory.QUOTA_EXHAUSTED, True, RecoveryAction.FALLBACK_PROVIDER, message)
+        return ClassifiedError(
+            ErrorCategory.QUOTA_EXHAUSTED, True, RecoveryAction.FALLBACK_PROVIDER, message
+        )
     if "rate limit" in low or "rate_limit" in low:
-        return ClassifiedError(ErrorCategory.RATE_LIMIT, True, RecoveryAction.FALLBACK_PROVIDER, message)
-    if any(k in low for k in ("auth", "unauthorized", "invalid_api_key", "401", "403", "forbidden")):
-        return ClassifiedError(ErrorCategory.AUTH_ERROR, False, RecoveryAction.HUMAN_REQUIRED, message)
-    if any(k in low for k in (
-        "context length", "context_length_exceeded", "max_tokens", "token limit",
-        "exceeds the available context size", "context size", "prompt is too long", "too many tokens",
-    )):
-        return ClassifiedError(ErrorCategory.CONTEXT_OVERFLOW, True, RecoveryAction.COMPACT_AND_RETRY, message)
+        return ClassifiedError(
+            ErrorCategory.RATE_LIMIT, True, RecoveryAction.FALLBACK_PROVIDER, message
+        )
+    if any(
+        k in low for k in ("auth", "unauthorized", "invalid_api_key", "401", "403", "forbidden")
+    ):
+        return ClassifiedError(
+            ErrorCategory.AUTH_ERROR, False, RecoveryAction.HUMAN_REQUIRED, message
+        )
+    if any(
+        k in low
+        for k in (
+            "context length",
+            "context_length_exceeded",
+            "max_tokens",
+            "token limit",
+            "exceeds the available context size",
+            "context size",
+            "prompt is too long",
+            "too many tokens",
+        )
+    ):
+        return ClassifiedError(
+            ErrorCategory.CONTEXT_OVERFLOW, True, RecoveryAction.COMPACT_AND_RETRY, message
+        )
     if http_status == 400 or any(k in low for k in ("http error 400", "http 400", "bad request")):
-        return ClassifiedError(ErrorCategory.INVALID_REQUEST, True, RecoveryAction.FALLBACK_PROVIDER, message)
+        return ClassifiedError(
+            ErrorCategory.INVALID_REQUEST, True, RecoveryAction.FALLBACK_PROVIDER, message
+        )
     if any(k in low for k in ("model not found", "model_not_found", "model unavailable", "404")):
-        return ClassifiedError(ErrorCategory.MODEL_UNAVAILABLE, True, RecoveryAction.FALLBACK_PROVIDER, message)
+        return ClassifiedError(
+            ErrorCategory.MODEL_UNAVAILABLE, True, RecoveryAction.FALLBACK_PROVIDER, message
+        )
     if any(k in low for k in ("timed out", "timeout", "deadline exceeded")):
-        return ClassifiedError(ErrorCategory.TIMEOUT, True, RecoveryAction.RETRY_WITH_BACKOFF, message)
-    if any(k in low for k in ("connection refused", "connection reset", "dns", "network", "unreachable")):
-        return ClassifiedError(ErrorCategory.NETWORK_ERROR, True, RecoveryAction.RETRY_WITH_BACKOFF, message)
+        return ClassifiedError(
+            ErrorCategory.TIMEOUT, True, RecoveryAction.RETRY_WITH_BACKOFF, message
+        )
+    if any(
+        k in low
+        for k in ("connection refused", "connection reset", "dns", "network", "unreachable")
+    ):
+        return ClassifiedError(
+            ErrorCategory.NETWORK_ERROR, True, RecoveryAction.RETRY_WITH_BACKOFF, message
+        )
     if any(k in low for k in ("restarted", "sigterm", "sigkill", "daemon restart")):
-        return ClassifiedError(ErrorCategory.SERVICE_RESTART, True, RecoveryAction.RETRY_WITH_BACKOFF, message)
+        return ClassifiedError(
+            ErrorCategory.SERVICE_RESTART, True, RecoveryAction.RETRY_WITH_BACKOFF, message
+        )
     if any(k in low for k in ("no progress", "stalemate", "unchanged")):
-        return ClassifiedError(ErrorCategory.NO_PROGRESS, True, RecoveryAction.FALLBACK_PROVIDER, message)
+        return ClassifiedError(
+            ErrorCategory.NO_PROGRESS, True, RecoveryAction.FALLBACK_PROVIDER, message
+        )
     if any(k in low for k in ("invalid json", "malformed", "schema", "lacks content")):
-        return ClassifiedError(ErrorCategory.INVALID_RESPONSE, True, RecoveryAction.RETRY_WITH_BACKOFF, message)
+        return ClassifiedError(
+            ErrorCategory.INVALID_RESPONSE, True, RecoveryAction.RETRY_WITH_BACKOFF, message
+        )
     if exit_code is not None and exit_code < 0:
-        return ClassifiedError(ErrorCategory.PROCESS_CRASH, True, RecoveryAction.RETRY_WITH_BACKOFF, message)
+        return ClassifiedError(
+            ErrorCategory.PROCESS_CRASH, True, RecoveryAction.RETRY_WITH_BACKOFF, message
+        )
     if any(k in low for k in ("tool", "command failed", "exit code")):
-        return ClassifiedError(ErrorCategory.TOOL_FAILURE, True, RecoveryAction.RETRY_WITH_BACKOFF, message)
-    return ClassifiedError(ErrorCategory.PROCESS_CRASH, True, RecoveryAction.RETRY_WITH_BACKOFF, message)
+        return ClassifiedError(
+            ErrorCategory.TOOL_FAILURE, True, RecoveryAction.RETRY_WITH_BACKOFF, message
+        )
+    return ClassifiedError(
+        ErrorCategory.PROCESS_CRASH, True, RecoveryAction.RETRY_WITH_BACKOFF, message
+    )
 
 
 class CircuitState(StrEnum):

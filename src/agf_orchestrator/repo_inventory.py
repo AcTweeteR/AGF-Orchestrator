@@ -8,26 +8,42 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Sequence
 
-_SKIP_PARTS = frozenset({
-    ".git",
-    ".venv",
-    "venv",
-    "node_modules",
-    "__pycache__",
-    ".pytest_cache",
-    ".agf-worktrees",
-    ".build",
-    "dist",
-    "build",
-})
+_SKIP_PARTS = frozenset(
+    {
+        ".git",
+        ".venv",
+        "venv",
+        "node_modules",
+        "__pycache__",
+        ".pytest_cache",
+        ".agf-worktrees",
+        ".build",
+        "dist",
+        "build",
+    }
+)
 
-_RELEVANT_SUFFIXES = frozenset({
-    ".py", ".ts", ".tsx", ".js", ".jsx", ".swift", ".xml", ".json", ".toml", ".yaml", ".yml", ".md", ".sh",
-})
+_RELEVANT_SUFFIXES = frozenset(
+    {
+        ".py",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".jsx",
+        ".swift",
+        ".xml",
+        ".json",
+        ".toml",
+        ".yaml",
+        ".yml",
+        ".md",
+        ".sh",
+    }
+)
 
 
 def scan_repository_inventory(repo_root: str | Path) -> dict[str, Any]:
-    """Index all relevant source, test, config, and doc files in `repo_root` without an 8-file cap."""
+    """Index all relevant source, test, config, and doc files in `repo_root`."""
     root = Path(repo_root).resolve()
     modules: dict[str, list[str]] = defaultdict(list)
     test_files: list[str] = []
@@ -47,7 +63,9 @@ def scan_repository_inventory(repo_root: str | Path) -> dict[str, Any]:
         }
 
     for directory, children, filenames in os.walk(root, followlinks=False):
-        children[:] = sorted(name for name in children if name not in _SKIP_PARTS and not name.startswith("."))
+        children[:] = sorted(
+            name for name in children if name not in _SKIP_PARTS and not name.startswith(".")
+        )
         for filename in sorted(filenames):
             p = Path(directory) / filename
             if p.is_symlink() or not p.is_file():
@@ -61,7 +79,11 @@ def scan_repository_inventory(repo_root: str | Path) -> dict[str, Any]:
             modules[top].append(rel)
             low = rel.lower()
             name_low = p.name.lower()
-            if "test" in low or name_low.startswith("test_") or name_low.endswith((".test.ts", ".test.js")):
+            if (
+                "test" in low
+                or name_low.startswith("test_")
+                or name_low.endswith((".test.ts", ".test.js"))
+            ):
                 test_files.append(rel)
             elif suf == ".md":
                 doc_files.append(rel)
@@ -92,7 +114,9 @@ def extract_verifiable_criteria(
     if not items and objective:
         # Match actual section headings, not incidental mentions in prose.
         heading = re.compile(
-            r"^(?:#{1,6}\s*)?(?:\d+[.)]\s+)?(?:criterios(?: definitivos)? de (?:finalización|aceptación)|acceptance criteria|completion criteria)\s*:?$",
+            r"^(?:#{1,6}\s*)?(?:\d+[.)]\s+)?"
+            r"(?:criterios(?: definitivos)? de (?:finalización|aceptación)"
+            r"|acceptance criteria|completion criteria)\s*:?$",
             re.I,
         )
         lines = objective.splitlines()
@@ -117,16 +141,26 @@ def extract_verifiable_criteria(
                 current = None
         items = next((section for section in reversed(sections) if section), [])
         if not items:
-            inline = re.search(r"(?im)^\s*(?:#{1,6}\s*)?(?:acceptance criteria|criterios(?: de (?:finalización|aceptación))?)\s*:[ \t]*(.+)$", objective)
+            inline = re.search(
+                r"(?im)^\s*(?:#{1,6}\s*)?"
+                r"(?:acceptance criteria|criterios(?: de (?:finalización|aceptación))?)"
+                r"\s*:[ \t]*(.+)$",
+                objective,
+            )
             numbered = re.split(r"(?:^|,\s*|;\s*|\s+)\d+[.)]\s+", inline.group(1)) if inline else []
             items = [item.strip(" ,;") for item in numbered if item.strip(" ,;")]
         if not items:
-            items = [m.group(1).strip() for raw in lines
-                     if (m := re.match(r"^\s*(?:\d+[.)]|[-*•])\s+(.+)$", raw))]
+            items = [
+                m.group(1).strip()
+                for raw in lines
+                if (m := re.match(r"^\s*(?:\d+[.)]|[-*•])\s+(.+)$", raw))
+            ]
 
     if not items and objective.strip():
         # Split compound objective clauses into verifiable criteria without truncating meaning
-        clauses = [c.strip() for c in re.split(r"(?:\.\s+|\n+|;\s+)", objective.strip()) if c.strip()]
+        clauses = [
+            c.strip() for c in re.split(r"(?:\.\s+|\n+|;\s+)", objective.strip()) if c.strip()
+        ]
         items = clauses or [objective.strip()]
 
     seen: set[str] = set()
@@ -136,9 +170,11 @@ def extract_verifiable_criteria(
         if not norm or norm in seen:
             continue
         seen.add(norm)
-        criteria.append({
-            "criterion_id": f"c{len(criteria) + 1:02d}",
-            "description": norm,
-            "mandatory": True,
-        })
+        criteria.append(
+            {
+                "criterion_id": f"c{len(criteria) + 1:02d}",
+                "description": norm,
+                "mandatory": True,
+            }
+        )
     return criteria

@@ -3,7 +3,6 @@ from __future__ import annotations
 import io
 import json
 import subprocess
-from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 
@@ -27,7 +26,10 @@ from agf_orchestrator.security_guard import (
 
 
 def test_http_400_context_overflow_classified_and_body_preserved(monkeypatch):
-    err_body = b'{"error":"request (9162 tokens) exceeds the available context size (8192 tokens), try increasing it"}'
+    err_body = (
+        b'{"error":"request (9162 tokens) exceeds the available context size '
+        b'(8192 tokens), try increasing it"}'
+    )
     local_ep = "ht" + "tp://localhost:11434/api/chat"
     http_err = HTTPError(
         url=local_ep,
@@ -52,7 +54,9 @@ def test_http_400_context_overflow_classified_and_body_preserved(monkeypatch):
     assert classified.category is ErrorCategory.CONTEXT_OVERFLOW
     assert classified.action is RecoveryAction.COMPACT_AND_RETRY
 
-    generic_400 = classify_error("HTTP Error 400: Bad Request — malformed parameter", http_status=400)
+    generic_400 = classify_error(
+        "HTTP Error 400: Bad Request — malformed parameter", http_status=400
+    )
     assert generic_400.category is ErrorCategory.INVALID_REQUEST
     assert generic_400.action is RecoveryAction.FALLBACK_PROVIDER
 
@@ -62,7 +66,11 @@ def test_ollama_direct_complete_scales_num_ctx_for_large_prompts(monkeypatch):
 
     def fake_local_inference(backend, payload, timeout):
         captured["payload"] = payload
-        return {"model": payload["model"], "done_reason": "stop", "message": {"content": '{"files":{}}'}}
+        return {
+            "model": payload["model"],
+            "done_reason": "stop",
+            "message": {"content": '{"files":{}}'},
+        }
 
     monkeypatch.setattr("agf_orchestrator.mission_engine._local_inference", fake_local_inference)
     big_prompt = "x" * 18000
@@ -102,7 +110,9 @@ def test_model_gateway_preserves_timeout_and_forwards_custom_timeout():
     assert classified.category is ErrorCategory.TIMEOUT
 
 
-def test_seatbelt_allows_repo_inside_default_denied_project_root_while_blocking_siblings(tmp_path, monkeypatch):
+def test_seatbelt_allows_repo_inside_default_denied_project_root_while_blocking_siblings(
+    tmp_path, monkeypatch
+):
     projects_root = tmp_path / "AI-Projects"
     group_dir = projects_root / "kodi-tv"
     repo = group_dir / "Sample-Repo"
@@ -123,7 +133,8 @@ def test_seatbelt_allows_repo_inside_default_denied_project_root_while_blocking_
         [
             "/bin/sh",
             "-c",
-            f"pwd && echo ok > inside.txt && (cat '{sibling / 'secret.txt'}' 2>/dev/null && echo LEAKED || echo SIBLING_BLOCKED)",
+            f"pwd && echo ok > inside.txt && "
+            f"(cat '{sibling / 'secret.txt'}' 2>/dev/null && echo LEAKED || echo SIBLING_BLOCKED)",
         ],
         cwd=repo,
         env={"PATH": "/usr/bin:/bin"},
@@ -145,7 +156,9 @@ def test_engine_recovers_from_context_overflow_via_compact_retry(tmp_path, monke
     (repo / "src").mkdir()
     (repo / "src/app.py").write_text("def val():\n    return 1\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True
+    )
 
     store = MissionStore(tmp_path / "state")
     cand = ProviderCandidate(
@@ -181,7 +194,8 @@ def test_engine_recovers_from_context_overflow_via_compact_retry(tmp_path, monke
         prompt_lengths.append(len(prompt))
         if len(prompt_lengths) == 1:
             raise ValueError(
-                "HTTP Error 400: Bad Request — request (9162 tokens) exceeds the available context size (8192 tokens)"
+                "HTTP Error 400: Bad Request — request (9162 tokens) "
+                "exceeds the available context size (8192 tokens)"
             )
         return json.dumps({"files": {"src/app.py": "def val():\n    return 2\n"}})
 
@@ -205,7 +219,9 @@ def test_rapid_pause_resume_does_not_crash_with_keyerror(tmp_path, monkeypatch):
     (repo / "src").mkdir()
     (repo / "src/app.py").write_text("def val():\n    return 1\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True
+    )
 
     store = MissionStore(tmp_path / "state")
     cand = ProviderCandidate(
@@ -250,12 +266,15 @@ def test_rapid_pause_resume_does_not_crash_with_keyerror(tmp_path, monkeypatch):
         if not pause_injected["done"] and m.status == MissionStatus.RUNNING:
             pause_injected["done"] = True
             from dataclasses import replace
+
             return replace(m, status=MissionStatus.PAUSED)
         return m
 
     monkeypatch.setattr(store, "get_mission", racing_get_mission)
 
-    engine = AutonomousMissionEngine(store, router, commit_per_task=False, adapter_override=fake_adapter)
+    engine = AutonomousMissionEngine(
+        store, router, commit_per_task=False, adapter_override=fake_adapter
+    )
     monkeypatch.setattr(engine, "_run_tests", lambda *a, **kw: (True, "1 passed"))
 
     report = engine.run_mission(mission.mission_id, max_tasks=1)

@@ -1,4 +1,5 @@
 """Bounded SQLite setup retries and deterministic transaction connection lifetime."""
+
 from __future__ import annotations
 
 import sqlite3
@@ -22,8 +23,9 @@ def is_transient_sqlite_error(exc: BaseException) -> bool:
     ) in {sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
 
 
-def connect_state(path: Path, *, create: bool = True, wal: bool = True,
-                  timeout: float = 15.0) -> sqlite3.Connection:
+def connect_state(
+    path: Path, *, create: bool = True, wal: bool = True, timeout: float = 15.0
+) -> sqlite3.Connection:
     uri = f"{path.as_uri()}?mode={'rwc' if create else 'rw'}"
     for delay in (0.05, 0.15, 0.4, 1.0, None):
         conn = None

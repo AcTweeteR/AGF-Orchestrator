@@ -56,10 +56,12 @@ def _inspect_pid(pid: int) -> tuple[int, str, str] | None:
 
 
 def is_verified_worker_alive(worker_row: dict[str, Any]) -> bool:
-    """Verify PID is alive, owned by current user, matches start token, and belongs to mission_id."""
+    """Verify PID is alive, owned by current user, and matches token and mission_id."""
     try:
         pid = int(worker_row.get("pid") or 0)
-        expected_uid = int(worker_row.get("uid") if worker_row.get("uid") is not None else os.getuid())
+        expected_uid = int(
+            worker_row.get("uid") if worker_row.get("uid") is not None else os.getuid()
+        )
     except (TypeError, ValueError):
         return False
     token = str(worker_row.get("process_start_token") or "").strip()
@@ -81,8 +83,12 @@ def is_verified_worker_alive(worker_row: dict[str, Any]) -> bool:
 
 
 def terminate_verified_worker(
-    store: Any, mission_id: str, reason: str = "terminated", *,
-    worker_id: str | None = None, observed_heartbeat: str | None = None,
+    store: Any,
+    mission_id: str,
+    reason: str = "terminated",
+    *,
+    worker_id: str | None = None,
+    observed_heartbeat: str | None = None,
 ) -> list[int]:
     """Terminate ONLY verified live workers belonging to `mission_id`."""
     from .mission_store import ACTIVE_WORKER_STATUSES
@@ -97,7 +103,9 @@ def terminate_verified_worker(
         if w.get("status") not in ACTIVE_WORKER_STATUSES:
             continue
         if not is_verified_worker_alive(w):
-            store.finish_worker(w["worker_id"], status="LOST", last_error=f"stale or unverified pid ({reason})")
+            store.finish_worker(
+                w["worker_id"], status="LOST", last_error=f"stale or unverified pid ({reason})"
+            )
             continue
         pid = int(w["pid"])
         for fn in (lambda p: os.killpg(p, signal.SIGTERM), lambda p: os.kill(p, signal.SIGTERM)):
@@ -109,7 +117,10 @@ def terminate_verified_worker(
         while time.monotonic() < deadline and is_verified_worker_alive(w):
             time.sleep(0.05)
         if is_verified_worker_alive(w):
-            for fn in (lambda p: os.killpg(p, signal.SIGKILL), lambda p: os.kill(p, signal.SIGKILL)):
+            for fn in (
+                lambda p: os.killpg(p, signal.SIGKILL),
+                lambda p: os.kill(p, signal.SIGKILL),
+            ):
                 try:
                     fn(pid)
                 except OSError:

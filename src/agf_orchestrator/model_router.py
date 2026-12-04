@@ -4,18 +4,18 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import re
+import shutil
 import sqlite3
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from pathlib import Path
 from typing import Any, Sequence
 from urllib.request import Request, urlopen
 
-from .sqlite_runtime import connect_state
 from .recovery import CircuitBreaker, RecoveryAction, classify_error
+from .sqlite_runtime import connect_state
 
 
 def infer_task_type(
@@ -36,7 +36,10 @@ def infer_task_type(
         k in text_low for k in ("unit test", "pytest", "test suite")
     ):
         return "unit_test"
-    if any(k in text_low for k in ("fix bug", "bug #", "bugfix", "refactor", "legacy", "vulnerability", "proration")):
+    if any(
+        k in text_low
+        for k in ("fix bug", "bug #", "bugfix", "refactor", "legacy", "vulnerability", "proration")
+    ):
         return "bugfix_refactor"
     if paths_low and all(p.endswith(".md") for p in paths_low):
         return "docs"
@@ -99,14 +102,35 @@ def classify_task_tier(
     low = (objective or "").lower()
     if risk_policy in {"critical", "security", "high"}:
         return TaskTier.TIER_4
-    if any(
-        k in low
-        for k in ("architecture", "refactor system", "concurrency", "deadlock", "integration", "deep review", "complex debug", "vulnerability")
-    ) or file_count > 6:
+    if (
+        any(
+            k in low
+            for k in (
+                "architecture",
+                "refactor system",
+                "concurrency",
+                "deadlock",
+                "integration",
+                "deep review",
+                "complex debug",
+                "vulnerability",
+            )
+        )
+        or file_count > 6
+    ):
         return TaskTier.TIER_3
     if any(
         k in low
-        for k in ("summarize", "summary", "classify", "docstring", "readme", "changelog", "format", "lint fix")
+        for k in (
+            "summarize",
+            "summary",
+            "classify",
+            "docstring",
+            "readme",
+            "changelog",
+            "format",
+            "lint fix",
+        )
     ):
         return TaskTier.TIER_1
     return TaskTier.TIER_2
@@ -254,7 +278,7 @@ def default_zero_cost_candidates() -> list[ProviderCandidate]:
 
 
 class ModelRouter:
-    """Multi-factor model router with fail-closed 0-EUR policy, shared quota groups, and escalation."""
+    """Multi-factor model router with 0-EUR policy, shared quota groups, and escalation."""
 
     def __init__(
         self,
@@ -275,14 +299,18 @@ class ModelRouter:
         if self._auto_discover:
             self.refresh_dynamic_models()
 
-    def refresh_dynamic_models(self, services: dict[str, Any] | None = None) -> list[ProviderCandidate]:
-        """Refresh local Ollama and LM Studio candidates dynamically while preserving 0-EUR policy."""
+    def refresh_dynamic_models(
+        self, services: dict[str, Any] | None = None
+    ) -> list[ProviderCandidate]:
+        """Refresh local Ollama and LM Studio candidates while preserving 0-EUR policy."""
         base = default_zero_cost_candidates()
         discovered, installed_ollama = discover_local_candidates(services)
         if installed_ollama is not None:
             base = [
-                c for c in base
-                if not c.model.startswith("ollama/") or c.adapter not in {"ollama", "opencode"}
+                c
+                for c in base
+                if not c.model.startswith("ollama/")
+                or c.adapter not in {"ollama", "opencode"}
                 or c.model.removeprefix("ollama/") in installed_ollama
             ]
         if not shutil.which("opencode"):
@@ -369,7 +397,9 @@ class ModelRouter:
         m_ms = re.search(r"retryAfterMs[\"':=\s]+(\d+)", error_message, re.IGNORECASE)
         if m_ms:
             return round(float(m_ms.group(1)) / 1000.0, 2)
-        m_min = re.search(r"try again in\s+(\d+)\s*(s|sec|seconds|m|min|minutes)", error_message, re.IGNORECASE)
+        m_min = re.search(
+            r"try again in\s+(\d+)\s*(s|sec|seconds|m|min|minutes)", error_message, re.IGNORECASE
+        )
         if m_min:
             val = float(m_min.group(1))
             return val * 60.0 if m_min.group(2).lower().startswith("m") else val
@@ -383,13 +413,19 @@ class ModelRouter:
         reason: str = "quota_exhausted",
     ) -> None:
         now = time.time()
-        delay = retry_after_seconds if retry_after_seconds is not None and retry_after_seconds > 0 else 300.0
+        delay = (
+            retry_after_seconds
+            if retry_after_seconds is not None and retry_after_seconds > 0
+            else 300.0
+        )
         until = now + delay
         self._quota_exhausted_groups.add(quota_group)
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO quota_suspensions (quota_group, suspended_until_epoch, retry_after_seconds, reason, updated_at)
+                INSERT INTO quota_suspensions (
+                    quota_group, suspended_until_epoch, retry_after_seconds, reason, updated_at
+                )
                 VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(quota_group) DO UPDATE SET
                     suspended_until_epoch=excluded.suspended_until_epoch,
@@ -407,7 +443,8 @@ class ModelRouter:
         expired: list[str] = []
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT quota_group, suspended_until_epoch, retry_after_seconds, reason FROM quota_suspensions"
+                "SELECT quota_group, suspended_until_epoch, "
+                "retry_after_seconds, reason FROM quota_suspensions"
             ).fetchall()
             for r in rows:
                 qg = r["quota_group"]
@@ -415,13 +452,15 @@ class ModelRouter:
                 if now >= until:
                     expired.append(qg)
                 else:
-                    active.append({
-                        "quota_group": qg,
-                        "suspended_until_epoch": until,
-                        "remaining_seconds": round(until - now, 1),
-                        "retry_after_seconds": r["retry_after_seconds"],
-                        "reason": r["reason"],
-                    })
+                    active.append(
+                        {
+                            "quota_group": qg,
+                            "suspended_until_epoch": until,
+                            "remaining_seconds": round(until - now, 1),
+                            "retry_after_seconds": r["retry_after_seconds"],
+                            "reason": r["reason"],
+                        }
+                    )
             for qg in expired:
                 conn.execute("DELETE FROM quota_suspensions WHERE quota_group = ?", (qg,))
                 self._quota_exhausted_groups.discard(qg)
@@ -466,7 +505,8 @@ class ModelRouter:
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT successes, failures, avg_latency_ms FROM provider_stats WHERE provider_id = ?",
+                "SELECT successes, failures, avg_latency_ms "
+                "FROM provider_stats WHERE provider_id = ?",
                 (candidate.provider_id,),
             ).fetchone()
             succ = (row["successes"] if row else 0) + (1 if success else 0)
@@ -498,7 +538,9 @@ class ModelRouter:
             treg = (trow["regressions"] if trow else 0) + (1 if regression else 0)
             conn.execute(
                 """
-                INSERT INTO task_type_stats (provider_id, task_type, successes, failures, retries, total_ms, regressions)
+                INSERT INTO task_type_stats (
+                    provider_id, task_type, successes, failures, retries, total_ms, regressions
+                )
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(provider_id, task_type) DO UPDATE SET
                     successes=excluded.successes,
@@ -514,16 +556,20 @@ class ModelRouter:
     def task_type_performance(self, provider_id: str, task_type: str) -> tuple[float, int, float]:
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT successes, failures, total_ms FROM task_type_stats WHERE provider_id=? AND task_type=?",
+                "SELECT successes, failures, total_ms "
+                "FROM task_type_stats WHERE provider_id=? AND task_type=?",
                 (provider_id, task_type),
             ).fetchone()
         count = (row["successes"] + row["failures"]) if row else 0
-        return (row["successes"] / count, count, row["total_ms"] / count) if count else (0.75, 0, 0.0)
+        return (
+            (row["successes"] / count, count, row["total_ms"] / count) if count else (0.75, 0, 0.0)
+        )
 
     def task_type_success_rate(self, provider_id: str, task_type: str) -> tuple[float, int]:
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT successes, failures FROM task_type_stats WHERE provider_id = ? AND task_type = ?",
+                "SELECT successes, failures "
+                "FROM task_type_stats WHERE provider_id = ? AND task_type = ?",
                 (provider_id, task_type),
             ).fetchone()
         if not row:
@@ -537,7 +583,8 @@ class ModelRouter:
         """Return per-provider and per-task-type historical efficiency telemetry."""
         with self._connect() as conn:
             prows = conn.execute(
-                "SELECT provider_id, successes, failures, avg_latency_ms FROM provider_stats ORDER BY provider_id"
+                "SELECT provider_id, successes, failures, avg_latency_ms "
+                "FROM provider_stats ORDER BY provider_id"
             ).fetchall()
             trows = conn.execute(
                 """
@@ -548,26 +595,30 @@ class ModelRouter:
         providers = []
         for r in prows:
             total = int(r["successes"]) + int(r["failures"])
-            providers.append({
-                "provider_id": r["provider_id"],
-                "successes": int(r["successes"]),
-                "failures": int(r["failures"]),
-                "success_rate": round(int(r["successes"]) / total, 4) if total else 0.0,
-                "avg_latency_ms": round(float(r["avg_latency_ms"]), 1),
-            })
+            providers.append(
+                {
+                    "provider_id": r["provider_id"],
+                    "successes": int(r["successes"]),
+                    "failures": int(r["failures"]),
+                    "success_rate": round(int(r["successes"]) / total, 4) if total else 0.0,
+                    "avg_latency_ms": round(float(r["avg_latency_ms"]), 1),
+                }
+            )
         by_task_type = []
         for r in trows:
             total = int(r["successes"]) + int(r["failures"])
-            by_task_type.append({
-                "provider_id": r["provider_id"],
-                "task_type": r["task_type"],
-                "successes": int(r["successes"]),
-                "failures": int(r["failures"]),
-                "retries": int(r["retries"]),
-                "regressions": int(r["regressions"]),
-                "success_rate": round(int(r["successes"]) / total, 4) if total else 0.0,
-                "avg_ms": round(float(r["total_ms"]) / total, 1) if total else 0.0,
-            })
+            by_task_type.append(
+                {
+                    "provider_id": r["provider_id"],
+                    "task_type": r["task_type"],
+                    "successes": int(r["successes"]),
+                    "failures": int(r["failures"]),
+                    "retries": int(r["retries"]),
+                    "regressions": int(r["regressions"]),
+                    "success_rate": round(int(r["successes"]) / total, 4) if total else 0.0,
+                    "avg_ms": round(float(r["total_ms"]) / total, 1) if total else 0.0,
+                }
+            )
         return {
             "additional_cost_eur": 0.0,
             "providers": providers,
@@ -619,8 +670,11 @@ class ModelRouter:
 
         local_only = os.environ.get("AGF_LOCAL_ONLY") == "1"
         for c in self.candidates:
-            isolated_opencode = (c.adapter == "opencode" and c.privacy == PrivacyClass.LOCAL_ONLY
-                                 and c.model.startswith("ollama/"))
+            isolated_opencode = (
+                c.adapter == "opencode"
+                and c.privacy == PrivacyClass.LOCAL_ONLY
+                and c.model.startswith("ollama/")
+            )
             if local_only and c.adapter not in {"ollama", "lmstudio"} and not isolated_opencode:
                 rejected.append((c.provider_id, "local_only_runtime"))
                 continue
@@ -666,16 +720,29 @@ class ModelRouter:
                 tt_rate, tt_n = hist, 0
 
             cap = 0.5 * c.coding_score + 0.5 * c.reasoning_score
-            # Prefer local zero-footprint models on TIER_1/TIER_2 unless task_type evidence shows struggles
-            local_bonus = 0.12 if (c.privacy == PrivacyClass.LOCAL_ONLY and tier <= TaskTier.TIER_2) else 0.0
+            # Prefer local zero-footprint models on TIER_1/TIER_2
+            # unless task_type evidence shows struggles.
+            local_bonus = (
+                0.12 if (c.privacy == PrivacyClass.LOCAL_ONLY and tier <= TaskTier.TIER_2) else 0.0
+            )
             efficiency_adj = 0.0
             if task_type and tt_n >= 2 and tt_rate < 0.45:
                 efficiency_adj -= 0.55
-            if task_type in {"bugfix_refactor", "integration_test", "typescript"} and c.coding_score >= 0.80:
+            if (
+                task_type in {"bugfix_refactor", "integration_test", "typescript"}
+                and c.coding_score >= 0.80
+            ):
                 efficiency_adj += 0.25
             latency_penalty = min(0.15, c.avg_latency_ms / 40000.0)
             manual_bonus = 10.0 if is_manual else 0.0
-            score = manual_bonus + (0.45 * cap) + (0.35 * hist) + local_bonus + efficiency_adj - latency_penalty
+            score = (
+                manual_bonus
+                + (0.45 * cap)
+                + (0.35 * hist)
+                + local_bonus
+                + efficiency_adj
+                - latency_penalty
+            )
             scored.append((score, c))
 
         scored.sort(key=lambda item: item[0], reverse=True)
@@ -742,7 +809,9 @@ class ModelRouter:
         codex_auth = "missing"
         if codex_bin:
             try:
-                p = subprocess.run([codex_bin, "login", "status"], capture_output=True, text=True, timeout=4.0)
+                p = subprocess.run(
+                    [codex_bin, "login", "status"], capture_output=True, text=True, timeout=4.0
+                )
                 codex_auth = (p.stdout or p.stderr or "ok").strip()[:80]
             except Exception as exc:
                 codex_auth = f"error:{exc}"
@@ -751,7 +820,11 @@ class ModelRouter:
         for c in self.candidates:
             t0 = time.monotonic()
             operational = False
-            authorized = c.zero_cost_verified and c.additional_cost_eur == 0.0 and c.provider_id not in self._disabled_providers
+            authorized = (
+                c.zero_cost_verified
+                and c.additional_cost_eur == 0.0
+                and c.provider_id not in self._disabled_providers
+            )
             auth_status = "local_no_auth" if c.privacy == PrivacyClass.LOCAL_ONLY else "unknown"
             note = ""
 
@@ -759,40 +832,66 @@ class ModelRouter:
                 note = "provider_policy_denied"
             elif c.adapter == "ollama":
                 bare = c.model.removeprefix("ollama/")
-                if services.get("ollama", {}).get("healthy") and bare in (services["ollama"].get("models") or []):
+                if services.get("ollama", {}).get("healthy") and bare in (
+                    services["ollama"].get("models") or []
+                ):
                     try:
                         req = Request(
                             "http://127.0.0.1:11434/api/chat",
-                            data=json.dumps({
-                                "model": bare,
-                                "messages": [{"role": "user", "content": "Return only the number 42."}],
-                                "stream": False,
-                                "think": False,
-                                "keep_alive": 0,
-                                "options": {"num_predict": 12, "temperature": 0},
-                            }).encode("utf-8"),
+                            data=json.dumps(
+                                {
+                                    "model": bare,
+                                    "messages": [
+                                        {"role": "user", "content": "Return only the number 42."}
+                                    ],
+                                    "stream": False,
+                                    "think": False,
+                                    "keep_alive": 0,
+                                    "options": {"num_predict": 12, "temperature": 0},
+                                }
+                            ).encode("utf-8"),
                             headers={"Content-Type": "application/json"},
                         )
                         with urlopen(req, timeout=25.0) as resp:
                             sample = json.load(resp)
-                        operational = sample.get("model") == bare and sample.get("message", {}).get("content", "").strip() == "42"
-                        note = "real_inference_ok" if operational else "inference_response_unverified"
+                        operational = (
+                            sample.get("model") == bare
+                            and sample.get("message", {}).get("content", "").strip() == "42"
+                        )
+                        note = (
+                            "real_inference_ok" if operational else "inference_response_unverified"
+                        )
                     except Exception as exc:
                         note = str(exc)[:120]
                 else:
                     note = "ollama_model_not_loaded"
             elif c.adapter == "lmstudio":
                 bare = c.model.removeprefix("lmstudio/")
-                if services.get("lmstudio", {}).get("healthy") and bare in (services["lmstudio"].get("models") or []):
+                if services.get("lmstudio", {}).get("healthy") and bare in (
+                    services["lmstudio"].get("models") or []
+                ):
                     try:
-                        request = Request("http://127.0.0.1:1234/v1/chat/completions", data=json.dumps({
-                            "model": bare, "messages": [{"role": "user", "content": "Return only the number 42."}],
-                            "max_tokens": 12, "temperature": 0, "stream": False,
-                        }).encode(), headers={"Content-Type": "application/json"})
+                        request = Request(
+                            "http://127.0.0.1:1234/v1/chat/completions",
+                            data=json.dumps(
+                                {
+                                    "model": bare,
+                                    "messages": [
+                                        {"role": "user", "content": "Return only the number 42."}
+                                    ],
+                                    "max_tokens": 12,
+                                    "temperature": 0,
+                                    "stream": False,
+                                }
+                            ).encode(),
+                            headers={"Content-Type": "application/json"},
+                        )
                         with urlopen(request, timeout=25) as response:
                             sample = json.load(response)
-                        operational = (sample.get("model") == bare and
-                                       sample["choices"][0]["message"]["content"].strip() == "42")
+                        operational = (
+                            sample.get("model") == bare
+                            and sample["choices"][0]["message"]["content"].strip() == "42"
+                        )
                         note = "VERIFIED_OPERATIONAL" if operational else "INTEGRATION_ERROR"
                     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
                         note = "INTEGRATION_ERROR"
@@ -801,16 +900,25 @@ class ModelRouter:
             elif c.adapter == "codex":
                 auth_status = codex_auth
                 authorized = bool(codex_bin and "chatgpt" in codex_auth.lower())
-                note = "subscription_authenticated_inference_pending" if authorized else "subscription_auth_unverified"
+                note = (
+                    "subscription_authenticated_inference_pending"
+                    if authorized
+                    else "subscription_auth_unverified"
+                )
             elif c.adapter == "opencode":
                 auth_status = "cli_installed" if opencode_bin else "missing"
-                note = "opencode_cli_ready_inference_pending" if opencode_bin else "opencode_missing"
+                note = (
+                    "opencode_cli_ready_inference_pending" if opencode_bin else "opencode_missing"
+                )
             elif c.adapter == "omniroute":
                 auth_status = "omniroute_local"
                 if not c.model.startswith(("ollama/", "ollama-local/")):
                     authorized = False
-                note = ("omniroute_endpoint_ok_inference_pending" if services.get("omniroute", {}).get("healthy")
-                        else "omniroute_unverified_or_offline")
+                note = (
+                    "omniroute_endpoint_ok_inference_pending"
+                    if services.get("omniroute", {}).get("healthy")
+                    else "omniroute_unverified_or_offline"
+                )
 
             latency_ms = round((time.monotonic() - t0) * 1000.0, 1)
             row = {
@@ -837,34 +945,71 @@ class ModelRouter:
                         adapter=excluded.adapter, effective_model=excluded.effective_model,
                         operational=excluded.operational, authorized=excluded.authorized,
                         auth_status=excluded.auth_status, latency_ms=excluded.latency_ms,
-                        privacy=excluded.privacy, note=excluded.note, verified_at=excluded.verified_at
+                        privacy=excluded.privacy, note=excluded.note,
+                        verified_at=excluded.verified_at
                     """,
                     (
-                        c.provider_id, c.adapter, c.model, 1 if operational else 0, 1 if authorized else 0,
-                        auth_status, latency_ms, c.privacy.value, 0.0, note, now,
+                        c.provider_id,
+                        c.adapter,
+                        c.model,
+                        1 if operational else 0,
+                        1 if authorized else 0,
+                        auth_status,
+                        latency_ms,
+                        c.privacy.value,
+                        0.0,
+                        note,
+                        now,
                     ),
                 )
         if not any(row["adapter"] == "lmstudio" for row in results):
-            results.append({"provider_id": "lmstudio", "adapter": "lmstudio", "effective_model": None,
-                            "operational": False, "authorized": False, "auth_status": "local_no_auth",
-                            "privacy": PrivacyClass.LOCAL_ONLY.value, "additional_cost_eur": 0.0,
-                            "latency_ms": 0.0, "note": "OPTIONAL_OFFLINE"})
+            results.append(
+                {
+                    "provider_id": "lmstudio",
+                    "adapter": "lmstudio",
+                    "effective_model": None,
+                    "operational": False,
+                    "authorized": False,
+                    "auth_status": "local_no_auth",
+                    "privacy": PrivacyClass.LOCAL_ONLY.value,
+                    "additional_cost_eur": 0.0,
+                    "latency_ms": 0.0,
+                    "note": "OPTIONAL_OFFLINE",
+                }
+            )
         claude = shutil.which("claude")
         claude_status = "OPTIONAL_OFFLINE"
         if claude:
             from .security_guard import build_sanitized_env
 
             try:
-                probe = subprocess.run([claude, "auth", "status"], env=build_sanitized_env(),
-                                       capture_output=True, text=True, timeout=4)
+                probe = subprocess.run(
+                    [claude, "auth", "status"],
+                    env=build_sanitized_env(),
+                    capture_output=True,
+                    text=True,
+                    timeout=4,
+                )
                 session = json.loads(probe.stdout)
-                claude_status = "AUTH_REQUIRED" if session.get("loggedIn") is False else "EXTERNAL_UNAVAILABLE"
+                claude_status = (
+                    "AUTH_REQUIRED" if session.get("loggedIn") is False else "EXTERNAL_UNAVAILABLE"
+                )
             except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
                 claude_status = "INTEGRATION_ERROR"
-        results.append({"provider_id": "claude-cli", "adapter": "claude", "effective_model": None,
-                        "operational": False, "authorized": False, "auth_status": claude_status,
-                        "privacy": PrivacyClass.PUBLIC_OR_ANONYMIZED.value, "additional_cost_eur": 0.0,
-                        "latency_ms": 0.0, "note": claude_status})
+        results.append(
+            {
+                "provider_id": "claude-cli",
+                "adapter": "claude",
+                "effective_model": None,
+                "operational": False,
+                "authorized": False,
+                "auth_status": claude_status,
+                "privacy": PrivacyClass.PUBLIC_OR_ANONYMIZED.value,
+                "additional_cost_eur": 0.0,
+                "latency_ms": 0.0,
+                "note": claude_status,
+            }
+        )
         return results
 
 
@@ -928,7 +1073,9 @@ def discover_local_candidates(
                     min_tier=TaskTier.TIER_1,
                     max_tier=TaskTier.TIER_3 if is_larger else TaskTier.TIER_2,
                     reasoning_score=0.76 if is_larger else 0.70,
-                    coding_score=(0.78 if is_coder else 0.74) if is_larger else (0.76 if is_coder else 0.72),
+                    coding_score=(0.78 if is_coder else 0.74)
+                    if is_larger
+                    else (0.76 if is_coder else 0.72),
                     tool_capable=True,
                     context_window=65536,
                     privacy=PrivacyClass.LOCAL_ONLY,
@@ -992,7 +1139,9 @@ def probe_local_services(
         req = Request(f"{lmstudio_url.rstrip('/')}/v1/models")
         with urlopen(req, timeout=min(timeout, 0.6)) as resp:
             data = json.load(resp)
-            models = [m.get("id") for m in data.get("data", []) if isinstance(m, dict) and m.get("id")]
+            models = [
+                m.get("id") for m in data.get("data", []) if isinstance(m, dict) and m.get("id")
+            ]
             result["lmstudio"] = {"healthy": True, "models": models}
     except Exception as exc:
         result["lmstudio"] = {"healthy": False, "models": [], "error": str(exc)}

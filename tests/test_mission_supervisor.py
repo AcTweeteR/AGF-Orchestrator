@@ -1,4 +1,4 @@
-"""Tests for MissionSupervisor, duplicate lock protection, and controlled fault-injection recovery."""
+"""Tests for MissionSupervisor, duplicate locks, and fault-injection recovery."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import os
 import signal
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -30,13 +29,22 @@ def _init_repo(repo: Path) -> None:
         encoding="utf-8",
     )
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True
+    )
 
 
-@pytest.mark.parametrize("options", [
-    {"risk_policy": "critical"}, {"authorized_agents": []}, {"branch": "different-branch"},
-])
-def test_execution_preflight_blocks_before_provider_and_repository_changes(tmp_path, options) -> None:
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"risk_policy": "critical"},
+        {"authorized_agents": []},
+        {"branch": "different-branch"},
+    ],
+)
+def test_execution_preflight_blocks_before_provider_and_repository_changes(
+    tmp_path, options
+) -> None:
     repo = tmp_path / "repo"
     _init_repo(repo)
     before = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"])
@@ -62,14 +70,18 @@ def test_duplicate_supervisor_blocked_by_flock(tmp_path: Path) -> None:
                 pass
 
 
-def test_supervisor_leaves_active_plan_to_its_planner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_supervisor_leaves_active_plan_to_its_planner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from agf_orchestrator import mission_engine
 
     repo = tmp_path / "repo"
     _init_repo(repo)
     supervisor = MissionSupervisor(tmp_path / "state")
     store = supervisor.store
-    mission = store.create_mission(objective="Document add", repository=str(repo), allowed_paths=["app.py"])
+    mission = store.create_mission(
+        objective="Document add", repository=str(repo), allowed_paths=["app.py"]
+    )
     engine = AutonomousMissionEngine(store, ModelRouter(store.state_dir, candidates=[]))
     scan = mission_engine.scan_repository_inventory
     sweeps = []
@@ -112,7 +124,11 @@ def test_sigkill_crash_and_dirty_worktree_auto_recovered(tmp_path: Path) -> None
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     store.touch_heartbeat(m.mission_id, pid=proc.pid)
     detached = tmp_path / "interrupted"
-    subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", str(detached)], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "worktree", "add", "--detach", str(detached)],
+        check=True,
+        capture_output=True,
+    )
     (detached / "mul.py").write_text("PARTIAL_BROKEN_SYNTAX(\n", encoding="utf-8")
     (detached / "app.py").write_text("USER_EDIT\n", encoding="utf-8")
     os.kill(proc.pid, signal.SIGKILL)
@@ -165,7 +181,9 @@ def test_controlled_fault_injection_outage_invalid_json_and_failing_test(tmp_pat
 
     calls: list[str] = []
 
-    def _faulty_then_good(cand: ProviderCandidate, task: MissionTask, root: Path) -> tuple[bool, str]:
+    def _faulty_then_good(
+        cand: ProviderCandidate, task: MissionTask, root: Path
+    ) -> tuple[bool, str]:
         calls.append(f"{task.task_id}:{cand.provider_id}")
         if task.task_id == "t1" and len(calls) == 1:
             return False, "HTTP 503 provider temporarily unavailable"
@@ -182,7 +200,8 @@ def test_controlled_fault_injection_outage_invalid_json_and_failing_test(tmp_pat
             )
             return True, "wrote failing test"
         (root / "tests" / "test_app.py").write_text(
-            "from app import add\nfrom sub import sub\n\ndef test_both():\n    assert add(1, 2) == 3\n    assert sub(5, 2) == 3\n",
+            "from app import add\nfrom sub import sub\n\n"
+            "def test_both():\n    assert add(1, 2) == 3\n    assert sub(5, 2) == 3\n",
             encoding="utf-8",
         )
         return True, "fixed test"
@@ -197,12 +216,22 @@ def test_controlled_fault_injection_outage_invalid_json_and_failing_test(tmp_pat
     assert report.additional_cost_eur == 0.0
 
 
-@pytest.mark.parametrize("review_response,expected", [
-    ('{"summary":"looks good"}', "invalid"),
-    ('{"verdict":"CHANGES_REQUIRED","findings":[{"severity":"P1","description":"subtract is missing"}],"criteria":[]}', "rejected"),
-])
+@pytest.mark.parametrize(
+    "review_response,expected",
+    [
+        ('{"summary":"looks good"}', "invalid"),
+        (
+            '{"verdict":"CHANGES_REQUIRED","findings":'
+            '[{"severity":"P1","description":"subtract is missing"}],"criteria":[]}',
+            "rejected",
+        ),
+    ],
+)
 def test_green_existing_suite_cannot_certify_missing_requirement(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, review_response: str, expected: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    review_response: str,
+    expected: str,
 ) -> None:
     from agf_orchestrator import mission_engine
 
@@ -211,16 +240,24 @@ def test_green_existing_suite_cannot_certify_missing_requirement(
     store = MissionStore(tmp_path / "state")
     mid = store.create_mission(
         objective="Implement multiply and subtract",
-        repository=str(repo), allowed_paths=["mul.py"],
+        repository=str(repo),
+        allowed_paths=["mul.py"],
         acceptance_criteria=["A subtract function returns the difference"],
     ).mission_id
-    store.upsert_task(mid, task_id="implementation", title="Implement arithmetic", allowed_paths=("mul.py",))
+    store.upsert_task(
+        mid, task_id="implementation", title="Implement arithmetic", allowed_paths=("mul.py",)
+    )
     router = ModelRouter(store.state_dir)
-    router.candidates = [candidate for candidate in router.candidates if candidate.adapter == "ollama"]
-    monkeypatch.setattr(mission_engine, "_ollama_direct_complete", lambda *args, **kwargs: review_response)
+    router.candidates = [
+        candidate for candidate in router.candidates if candidate.adapter == "ollama"
+    ]
+    monkeypatch.setattr(
+        mission_engine, "_ollama_direct_complete", lambda *args, **kwargs: review_response
+    )
     engine = AutonomousMissionEngine(store, router)
     monkeypatch.setattr(
-        engine, "_invoke_candidate",
+        engine,
+        "_invoke_candidate",
         lambda candidate, task, root, *args, **kwargs: (
             bool((root / "mul.py").write_text("def multiply(a, b):\n    return a * b\n")),
             "added multiply only",
@@ -237,7 +274,9 @@ def test_green_existing_suite_cannot_certify_missing_requirement(
 
 @pytest.mark.parametrize("forged_witness", [False, True])
 def test_full_diff_and_criterion_evidence_are_rechecked_after_correction(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, forged_witness: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    forged_witness: bool,
 ) -> None:
     from agf_orchestrator import mission_engine
     from agf_orchestrator.model_router import TaskTier
@@ -247,17 +286,38 @@ def test_full_diff_and_criterion_evidence_are_rechecked_after_correction(
     store = MissionStore(tmp_path / "state")
     mid = store.create_mission(
         objective="Add multiplication and subtraction",
-        repository=str(repo), allowed_paths=["mul.py", "sub.py"],
+        repository=str(repo),
+        allowed_paths=["mul.py", "sub.py"],
         acceptance_criteria=["Multiply arguments", "Subtract second argument from first"],
         metadata={"preferred_provider": "implementation"},
     ).mission_id
     store.upsert_task(mid, task_id="multiply", title="Multiply", allowed_paths=("mul.py",))
-    store.upsert_task(mid, task_id="subtract", title="Subtract", depends_on=("multiply",), allowed_paths=("sub.py",))
-    router = ModelRouter(store.state_dir, candidates=[
-        ProviderCandidate("implementation", "ollama", "ollama/implementation", "local", 0.0, True,
-                          TaskTier.TIER_3, reasoning_score=0.9, coding_score=0.9),
-        ProviderCandidate("reviewer", "ollama", "ollama/reviewer", "local", 0.0, True, TaskTier.TIER_3),
-    ])
+    store.upsert_task(
+        mid,
+        task_id="subtract",
+        title="Subtract",
+        depends_on=("multiply",),
+        allowed_paths=("sub.py",),
+    )
+    router = ModelRouter(
+        store.state_dir,
+        candidates=[
+            ProviderCandidate(
+                "implementation",
+                "ollama",
+                "ollama/implementation",
+                "local",
+                0.0,
+                True,
+                TaskTier.TIER_3,
+                reasoning_score=0.9,
+                coding_score=0.9,
+            ),
+            ProviderCandidate(
+                "reviewer", "ollama", "ollama/reviewer", "local", 0.0, True, TaskTier.TIER_3
+            ),
+        ],
+    )
     engine = AutonomousMissionEngine(store, router)
     review_prompts = []
 
@@ -272,21 +332,41 @@ def test_full_diff_and_criterion_evidence_are_rechecked_after_correction(
 
     def independent(model, prompt, **kwargs):
         import json
+
         assert model == "ollama/reviewer"
         assert "+    return a * b" in prompt
         review_prompts.append(prompt)
         corrected = "+    return a - b" in prompt
-        return json.dumps({
-            "verdict": "APPROVE" if corrected else "CHANGES_REQUIRED",
-            "findings": [] if corrected else [{"severity": "P1", "description": "Subtract uses addition"}],
-            "criteria": [
-                {"criterion_id": "c01", "verdict": "PASS", "reason": "Multiplication implemented",
-                 "task_ids": ["multiply"], "evidence": [{"path": "mul.py", "line": 2, "quote": "return a * b"}]},
-                {"criterion_id": "c02", "verdict": "PASS" if corrected else "FAIL", "reason": "Subtraction check",
-                 "task_ids": ["subtract"], "evidence": [{"path": "sub.py", "line": 1 if forged_witness else 2,
-                                                          "quote": "return a - b"}]},
-            ],
-        })
+        return json.dumps(
+            {
+                "verdict": "APPROVE" if corrected else "CHANGES_REQUIRED",
+                "findings": []
+                if corrected
+                else [{"severity": "P1", "description": "Subtract uses addition"}],
+                "criteria": [
+                    {
+                        "criterion_id": "c01",
+                        "verdict": "PASS",
+                        "reason": "Multiplication implemented",
+                        "task_ids": ["multiply"],
+                        "evidence": [{"path": "mul.py", "line": 2, "quote": "return a * b"}],
+                    },
+                    {
+                        "criterion_id": "c02",
+                        "verdict": "PASS" if corrected else "FAIL",
+                        "reason": "Subtraction check",
+                        "task_ids": ["subtract"],
+                        "evidence": [
+                            {
+                                "path": "sub.py",
+                                "line": 1 if forged_witness else 2,
+                                "quote": "return a - b",
+                            }
+                        ],
+                    },
+                ],
+            }
+        )
 
     monkeypatch.setattr(engine, "_invoke_candidate", execute)
     monkeypatch.setattr(engine, "_run_tests", lambda *args, **kwargs: (True, "1 passed"))
@@ -324,10 +404,14 @@ def test_stale_heartbeat_only_targets_the_recorded_worker(tmp_path: Path, monkey
     mid = store.create_mission(objective="Recover fixture", repository=str(repo)).mission_id
     store.transition(mid, MissionStatus.READY)
     store.transition(mid, MissionStatus.RUNNING)
-    store.register_worker(mid, worker_id="stale-worker", pid=2345, process_start_token="fixture", uid=os.getuid())
+    store.register_worker(
+        mid, worker_id="stale-worker", pid=2345, process_start_token="fixture", uid=os.getuid()
+    )
     stale = (datetime.now(UTC) - timedelta(minutes=10)).isoformat()
     with store._connect() as conn:
-        conn.execute("UPDATE mission_workers SET heartbeat_at=? WHERE worker_id='stale-worker'", (stale,))
+        conn.execute(
+            "UPDATE mission_workers SET heartbeat_at=? WHERE worker_id='stale-worker'", (stale,)
+        )
     checked = []
 
     def terminate(store, mission_id, reason, *, worker_id, observed_heartbeat):
@@ -345,6 +429,7 @@ def test_stale_heartbeat_only_targets_the_recorded_worker(tmp_path: Path, monkey
 
 def test_final_review_timeout_resumes_with_alternate_and_preserves_evidence(tmp_path, monkeypatch):
     import json
+
     from agf_orchestrator import mission_engine
     from agf_orchestrator.mission_engine import AutonomousMissionEngine
     from agf_orchestrator.model_router import ModelRouter, ProviderCandidate, TaskTier
@@ -355,8 +440,10 @@ def test_final_review_timeout_resumes_with_alternate_and_preserves_evidence(tmp_
     state = tmp_path / "state"
     store = MissionStore(state)
     mid = store.create_mission(
-        objective="Provide a count in count.py", repository=str(repo),
-        allowed_paths=["count.py"], acceptance_criteria=["Provide count equal to 3"],
+        objective="Provide a count in count.py",
+        repository=str(repo),
+        allowed_paths=["count.py"],
+        acceptance_criteria=["Provide count equal to 3"],
         metadata={"preferred_provider": "implementer", "auto_execute": True},
     ).mission_id
     store.upsert_task(mid, task_id="count", title="Provide count", allowed_paths=("count.py",))
@@ -380,10 +467,21 @@ def test_final_review_timeout_resumes_with_alternate_and_preserves_evidence(tmp_
         calls.append(model)
         if calls.count("ollama/reviewer-a") > 1 and model == "ollama/reviewer-a":
             raise TimeoutError
-        return json.dumps({"verdict": "APPROVE", "findings": [], "criteria": [{
-            "criterion_id": "c01", "verdict": "PASS", "reason": "count is 3",
-            "task_ids": ["count"], "evidence": [{"path": "count.py", "line": 1, "quote": "count = 3"}],
-        }]})
+        return json.dumps(
+            {
+                "verdict": "APPROVE",
+                "findings": [],
+                "criteria": [
+                    {
+                        "criterion_id": "c01",
+                        "verdict": "PASS",
+                        "reason": "count is 3",
+                        "task_ids": ["count"],
+                        "evidence": [{"path": "count.py", "line": 1, "quote": "count = 3"}],
+                    }
+                ],
+            }
+        )
 
     def make_engine(disabled):
         router = ModelRouter(state, candidates=candidates)
@@ -408,7 +506,7 @@ def test_final_review_timeout_resumes_with_alternate_and_preserves_evidence(tmp_
     assert test_calls == original_tests
     assert calls == ["ollama/reviewer-a", "ollama/reviewer-a", "ollama/reviewer-b"]
     final = store.list_evidence(mid)
-    assert final[:len(original)] == original
+    assert final[: len(original)] == original
     assert [ev for ev in final if ev.kind == "review_verdict_1"] == [
         ev for ev in original if ev.kind == "review_verdict_1"
     ]
@@ -423,13 +521,22 @@ def test_recovery_does_not_repeat_unreconciled_task_commit(tmp_path):
     m = s.create_mission(objective="preserve commit", repository=str(repo))
     s.transition(m.mission_id, MissionStatus.READY, reason="ready")
     s.transition(m.mission_id, MissionStatus.RUNNING, reason="running")
-    s.upsert_task(m.mission_id, task_id="t01", title="task",
-                  status=MissionTaskStatus.IN_PROGRESS, allowed_paths=["app.py"])
+    s.upsert_task(
+        m.mission_id,
+        task_id="t01",
+        title="task",
+        status=MissionTaskStatus.IN_PROGRESS,
+        allowed_paths=["app.py"],
+    )
     (repo / "app.py").write_text("def add(a,b): return a+b\n")
-    subprocess.run(["git","-C",str(repo),"add","app.py"],check=True)
-    subprocess.run(["git","-C",str(repo),"commit","-m",f"agf({m.mission_id}): t01 - task"],check=True,capture_output=True)
-    head = subprocess.check_output(["git","-C",str(repo),"rev-parse","HEAD"])
+    subprocess.run(["git", "-C", str(repo), "add", "app.py"], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", f"agf({m.mission_id}): t01 - task"],
+        check=True,
+        capture_output=True,
+    )
+    head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"])
     result = sup.recover_abandoned_missions(auto_resume=False)
     assert result[0]["action"] == "halted_unreconciled_commit"
     assert s.get_mission(m.mission_id).status == MissionStatus.HUMAN_REQUIRED
-    assert subprocess.check_output(["git","-C",str(repo),"rev-parse","HEAD"]) == head
+    assert subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"]) == head

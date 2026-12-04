@@ -22,8 +22,17 @@ SECRET_PATTERNS = (
     re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{12,}\b"),
 )
 SAFE_ENV_KEYS = {
-    "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL",
-    "SSL_CERT_FILE", "SSL_CERT_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
     "CODEX_HOME",
 }
 MACOS_CODEX_EXECUTABLE = "/Applications/ChatGPT.app/Contents/Resources/codex"
@@ -54,7 +63,11 @@ class CodexInvocationProfile:
     global_options_before_exec: bool = True
 
     def build_command(
-        self, executable: str, instruction: str, *, sandbox: str = "workspace-write",
+        self,
+        executable: str,
+        instruction: str,
+        *,
+        sandbox: str = "workspace-write",
         final_message_path: str | None = None,
         output_schema_path: str | None = None,
         model: str | None = None,
@@ -103,28 +116,37 @@ class CodexProcessResult:
 def _execution_observation(stderr, *, timeout, elapsed, exit_code, timed_out):
     """Observe only the CLI header, never interpret agent text as authority."""
     text = _as_text(stderr)
-    header = re.match(r"\AOpenAI Codex v([^\n]{1,100})\n--------\n(.*?)\n--------\n",
-                      text[:4096], re.DOTALL)
+    header = re.match(
+        r"\AOpenAI Codex v([^\n]{1,100})\n--------\n(.*?)\n--------\n", text[:4096], re.DOTALL
+    )
     values = {"model": "UNKNOWN", "provider": "UNKNOWN", "cli_version": "UNKNOWN"}
     if header:
         version = header.group(1).split(" ", 1)[0]
-        if (re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9._+-]{0,60}", version)
-                and redact_secrets(version) == version):
+        if (
+            re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9._+-]{0,60}", version)
+            and redact_secrets(version) == version
+        ):
             values["cli_version"] = version
         for key in ("model", "provider"):
-            matches = re.findall(rf"^{key}:(.*)$",
-                                 header.group(2), re.MULTILINE)
+            matches = re.findall(rf"^{key}:(.*)$", header.group(2), re.MULTILINE)
             if len(matches) == 1:
                 value = matches[0].strip()
-                if (re.fullmatch(r"[A-Za-z0-9._:/+-]{1,128}", value)
-                        and redact_secrets(value) == value):
+                if (
+                    re.fullmatch(r"[A-Za-z0-9._:/+-]{1,128}", value)
+                    and redact_secrets(value) == value
+                ):
                     values[key] = value
     return {
-        "source": "codex-cli-header", "authority_effect": "NONE",
-        "observed": values, "requested_model": "HOST_CONFIGURATION",
-        "timeout_seconds": timeout, "elapsed_seconds": round(elapsed, 6),
-        "exit_code": exit_code, "timed_out": timed_out,
-        "token_usage": "UNKNOWN", "monetary_cost": "UNKNOWN",
+        "source": "codex-cli-header",
+        "authority_effect": "NONE",
+        "observed": values,
+        "requested_model": "HOST_CONFIGURATION",
+        "timeout_seconds": timeout,
+        "elapsed_seconds": round(elapsed, 6),
+        "exit_code": exit_code,
+        "timed_out": timed_out,
+        "token_usage": "UNKNOWN",
+        "monetary_cost": "UNKNOWN",
         "stderr_sha256": hashlib.sha256(text.encode()).hexdigest(),
     }
 
@@ -150,7 +172,11 @@ def _safe_environment() -> dict[str, str]:
 def _has_chatgpt_login(executable: str, environment: dict[str, str]) -> bool:
     try:
         result = subprocess.run(
-            [executable, "login", "status"], capture_output=True, text=True, env=environment, timeout=8,
+            [executable, "login", "status"],
+            capture_output=True,
+            text=True,
+            env=environment,
+            timeout=8,
         )
     except (OSError, subprocess.SubprocessError):
         return False
@@ -165,12 +191,20 @@ def discover_invocation_profile(
     try:
         environment = _safe_environment()
         root_help = subprocess.run(
-            [executable, "--help"], capture_output=True, text=True,
-            timeout=timeout, shell=False, env=environment,
+            [executable, "--help"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            shell=False,
+            env=environment,
         )
         exec_help = subprocess.run(
-            [executable, "exec", "--help"], capture_output=True, text=True,
-            timeout=timeout, shell=False, env=environment,
+            [executable, "exec", "--help"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            shell=False,
+            env=environment,
         )
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
@@ -202,8 +236,12 @@ class CodexAdapter:
         profile: CodexInvocationProfile | None = None,
         model: str | None = None,
     ) -> None:
-        if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
-                or not math.isfinite(timeout) or timeout <= 0):
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
             raise ValueError("timeout must be finite and positive")
         self.executable = executable
         self.timeout = timeout
@@ -253,13 +291,20 @@ class CodexAdapter:
             environment = _safe_environment()
         except ValueError as exc:
             return CodexProcessResult(
-                "Codex configuration is invalid", None, "", str(exc),
-                human_required=True, transport_error="CODEX_CONFIGURATION_INVALID",
+                "Codex configuration is invalid",
+                None,
+                "",
+                str(exc),
+                human_required=True,
+                transport_error="CODEX_CONFIGURATION_INVALID",
             )
         resolution = resolve_codex_executable(self.executable)
         if resolution.path is None:
             return CodexProcessResult(
-                "codex executable could not be resolved", None, "", "",
+                "codex executable could not be resolved",
+                None,
+                "",
+                "",
                 human_required=True,
                 transport_error=resolution.error,
                 transport_evidence=resolution.evidence,
@@ -267,21 +312,32 @@ class CodexAdapter:
         executable = resolution.path
         if subscription_only and not _has_chatgpt_login(executable, environment):
             return CodexProcessResult(
-                "Codex subscription preflight", None, "", "ChatGPT subscription authentication is unavailable",
+                "Codex subscription preflight",
+                None,
+                "",
+                "ChatGPT subscription authentication is unavailable",
                 transport_error="AUTH_ERROR: ChatGPT subscription authentication is unavailable",
                 human_required=True,
             )
         profile = self.profile or discover_invocation_profile(executable)
         if profile is None:
             return CodexProcessResult(
-                "codex invocation syntax could not be verified", None, "",
+                "codex invocation syntax could not be verified",
+                None,
+                "",
                 "Codex invocation syntax could not be verified from parser help",
-                human_required=True, transport_error="CODEX_PROCESS_NOT_STARTED",
+                human_required=True,
+                transport_error="CODEX_PROCESS_NOT_STARTED",
                 executable_resolved=True,
                 transport_evidence=_transport_evidence(
-                    executable_resolved=True, process_started=False,
-                    process_completed=False, created=False, fresh=False, size=0,
-                    parsed=False, verified=False,
+                    executable_resolved=True,
+                    process_started=False,
+                    process_completed=False,
+                    created=False,
+                    fresh=False,
+                    size=0,
+                    parsed=False,
+                    verified=False,
                 ),
             )
         approved_dir = Path(tempfile.mkdtemp(prefix="agf-codex-transport-"))
@@ -325,22 +381,29 @@ class CodexAdapter:
                 final_message_path, approved_dir, invocation_started_ns
             )
             result = CodexProcessResult(
-                summary, None, stdout, stderr, timed_out=True,
+                summary,
+                None,
+                stdout,
+                stderr,
+                timed_out=True,
                 human_required=False,
                 final_message=final_message,
                 transport_error=(
                     "CODEX_PROCESS_FAILED" if transport_error is None else transport_error
                 ),
                 transport_evidence=evidence,
-                executable_resolved=True, process_started=True,
+                executable_resolved=True,
+                process_started=True,
                 process_completed=False,
                 output_last_message_created=_evidence_bool(evidence, "created"),
                 output_last_message_fresh=_evidence_bool(evidence, "fresh"),
                 output_last_message_bytes=_evidence_int(evidence, "bytes"),
                 execution_observation=_execution_observation(
-                    exc.stderr, timeout=self.timeout,
+                    exc.stderr,
+                    timeout=self.timeout,
                     elapsed=time.monotonic() - process_started,
-                    exit_code=None, timed_out=True,
+                    exit_code=None,
+                    timed_out=True,
                 ),
             )
             shutil.rmtree(approved_dir, ignore_errors=True)
@@ -348,13 +411,22 @@ class CodexAdapter:
         except OSError as exc:
             shutil.rmtree(approved_dir, ignore_errors=True)
             return CodexProcessResult(
-                summary, None, "", redact_secrets(str(exc)),
-                human_required=True, transport_error="CODEX_PROCESS_NOT_STARTED",
+                summary,
+                None,
+                "",
+                redact_secrets(str(exc)),
+                human_required=True,
+                transport_error="CODEX_PROCESS_NOT_STARTED",
                 executable_resolved=True,
                 transport_evidence=_transport_evidence(
-                    executable_resolved=True, process_started=False,
-                    process_completed=False, created=False, fresh=False, size=0,
-                    parsed=False, verified=False,
+                    executable_resolved=True,
+                    process_started=False,
+                    process_completed=False,
+                    created=False,
+                    fresh=False,
+                    size=0,
+                    parsed=False,
+                    verified=False,
                 ),
             )
         final_message, transport_error, evidence = _read_verified_final_message(
@@ -370,20 +442,27 @@ class CodexAdapter:
             redact_secrets(completed.stdout),
             redact_secrets(completed.stderr),
             final_message=final_message,
-            human_required=transport_error in {
-                "CODEX_EXECUTABLE_NOT_FOUND", "CODEX_PROCESS_NOT_STARTED",
-                "CODEX_FINAL_MESSAGE_MISSING", "CODEX_FINAL_MESSAGE_STALE",
-                "CODEX_FINAL_MESSAGE_EMPTY", "CODEX_FINAL_MESSAGE_UNREADABLE",
+            human_required=transport_error
+            in {
+                "CODEX_EXECUTABLE_NOT_FOUND",
+                "CODEX_PROCESS_NOT_STARTED",
+                "CODEX_FINAL_MESSAGE_MISSING",
+                "CODEX_FINAL_MESSAGE_STALE",
+                "CODEX_FINAL_MESSAGE_EMPTY",
+                "CODEX_FINAL_MESSAGE_UNREADABLE",
                 "CODEX_REVIEW_TRANSPORT_CONFLICT",
             },
             transport_error=transport_error,
             transport_evidence=evidence,
             execution_observation=_execution_observation(
-                completed.stderr, timeout=self.timeout,
+                completed.stderr,
+                timeout=self.timeout,
                 elapsed=time.monotonic() - process_started,
-                exit_code=completed.returncode, timed_out=False,
+                exit_code=completed.returncode,
+                timed_out=False,
             ),
-            executable_resolved=True, process_started=True,
+            executable_resolved=True,
+            process_started=True,
             process_completed=True,
             output_last_message_created=_evidence_bool(evidence, "created"),
             output_last_message_fresh=_evidence_bool(evidence, "fresh"),
@@ -412,7 +491,9 @@ def resolve_codex_executable(executable: str | None = None) -> CodexExecutableRe
             return resolution
 
     return _inspect_candidate(
-        MACOS_CODEX_EXECUTABLE, "macos-chatgpt", explicit=False,
+        MACOS_CODEX_EXECUTABLE,
+        "macos-chatgpt",
+        explicit=False,
     )
 
 
@@ -464,14 +545,14 @@ def _inspect_candidate(
     if version.returncode != 0:
         return _resolution_failure(source, explicit, "CODEX_EXECUTABLE_VERSION_PROBE_FAILED")
     return CodexExecutableResolution(
-        str(canonical), source, None,
+        str(canonical),
+        source,
+        None,
         _resolution_evidence(explicit, source, True, True),
     )
 
 
-def _resolution_failure(
-    source: str, explicit: bool, error: str
-) -> CodexExecutableResolution:
+def _resolution_failure(source: str, explicit: bool, error: str) -> CodexExecutableResolution:
     return CodexExecutableResolution(
         None,
         source,
@@ -481,7 +562,10 @@ def _resolution_failure(
 
 
 def _resolution_evidence(
-    explicit: bool, source: str, resolved: bool, version_passed: bool,
+    explicit: bool,
+    source: str,
+    resolved: bool,
+    version_passed: bool,
 ) -> tuple[str, ...]:
     return (
         f"explicit path requested: {'yes' if explicit else 'no'}",
@@ -497,8 +581,15 @@ def _resolve_executable(executable: str | None) -> str | None:
 
 
 def _transport_evidence(
-    *, executable_resolved: bool, process_started: bool, process_completed: bool,
-    created: bool, fresh: bool, size: int, parsed: bool, verified: bool,
+    *,
+    executable_resolved: bool,
+    process_started: bool,
+    process_completed: bool,
+    created: bool,
+    fresh: bool,
+    size: int,
+    parsed: bool,
+    verified: bool,
 ) -> tuple[str, ...]:
     return (
         f"Codex executable resolved: {'yes' if executable_resolved else 'no'}",
@@ -521,14 +612,16 @@ def _evidence_int(evidence: tuple[str, ...], name: str) -> int:
     for item in evidence:
         if item.startswith(prefix):
             try:
-                return int(item[len(prefix):])
+                return int(item[len(prefix) :])
             except ValueError:
                 return 0
     return 0
 
 
 def _read_verified_final_message(
-    path: Path, approved_dir: Path, invocation_started_ns: int,
+    path: Path,
+    approved_dir: Path,
+    invocation_started_ns: int,
 ) -> tuple[str | None, str | None, tuple[str, ...]]:
     """Read only a fresh, bounded final-message file created in approved_dir."""
     root = approved_dir.resolve()
@@ -538,23 +631,49 @@ def _read_verified_final_message(
     except OSError:
         inside = False
     if not inside:
-        return None, "CODEX_FINAL_MESSAGE_UNREADABLE", _transport_evidence(
-            executable_resolved=True, process_started=True, process_completed=True,
-            created=False, fresh=False, size=0, parsed=False, verified=False,
+        return (
+            None,
+            "CODEX_FINAL_MESSAGE_UNREADABLE",
+            _transport_evidence(
+                executable_resolved=True,
+                process_started=True,
+                process_completed=True,
+                created=False,
+                fresh=False,
+                size=0,
+                parsed=False,
+                verified=False,
+            ),
         )
     try:
         stat = resolved.stat()
     except OSError:
-        return None, "CODEX_FINAL_MESSAGE_MISSING", _transport_evidence(
-            executable_resolved=True, process_started=True, process_completed=True,
-            created=False, fresh=False, size=0, parsed=False, verified=False,
+        return (
+            None,
+            "CODEX_FINAL_MESSAGE_MISSING",
+            _transport_evidence(
+                executable_resolved=True,
+                process_started=True,
+                process_completed=True,
+                created=False,
+                fresh=False,
+                size=0,
+                parsed=False,
+                verified=False,
+            ),
         )
     created = resolved.is_file()
     size = stat.st_size if created else 0
     fresh = created and stat.st_mtime_ns > invocation_started_ns
     base = dict(
-        executable_resolved=True, process_started=True, process_completed=True,
-        created=created, fresh=fresh, size=size, parsed=False, verified=False,
+        executable_resolved=True,
+        process_started=True,
+        process_completed=True,
+        created=created,
+        fresh=fresh,
+        size=size,
+        parsed=False,
+        verified=False,
     )
     if not created:
         return None, "CODEX_FINAL_MESSAGE_MISSING", _transport_evidence(**base)
@@ -579,9 +698,9 @@ def _read_verified_final_message(
     def clean(item):
         if isinstance(item, dict):
             return {
-                key: "[REDACTED]" if re.fullmatch(
-                    r"(?i)(api[_-]?key|token|secret|password|authorization)", key
-                ) else clean(val)
+                key: "[REDACTED]"
+                if re.fullmatch(r"(?i)(api[_-]?key|token|secret|password|authorization)", key)
+                else clean(val)
                 for key, val in item.items()
             }
         if isinstance(item, list):
