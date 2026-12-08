@@ -11,11 +11,16 @@ from agf_orchestrator.agent_roles import (
     DelegationLoopError,
     RoleDispatcher,
 )
-from agf_orchestrator.model_router import ModelRouter
+from agf_orchestrator.model_router import ModelRouter, default_zero_cost_candidates
 
 
 def test_role_dispatcher_routing_and_anti_recursion(tmp_path: Path) -> None:
-    router = ModelRouter(tmp_path)
+    candidates = [
+        c
+        for c in default_zero_cost_candidates()
+        if c.provider_id in {"ollama-qwen3.5-9b", "opencode-ollama-9b"}
+    ]
+    router = ModelRouter(tmp_path, candidates=candidates)
     disp = RoleDispatcher(router, max_depth=2)
 
     explore_dec = disp.resolve_role(AgentRoleName.EXPLORE, depth=0)
@@ -32,3 +37,11 @@ def test_role_dispatcher_routing_and_anti_recursion(tmp_path: Path) -> None:
 
     with pytest.raises(DelegationLoopError, match="recursive delegation"):
         disp.resolve_role(AgentRoleName.SISYPHUS, depth=1, call_chain=("sisyphus",))
+
+
+def test_explore_without_tool_harness_is_not_routable(tmp_path: Path) -> None:
+    candidates = [c for c in default_zero_cost_candidates() if c.provider_id == "ollama-qwen3.5-9b"]
+    router = ModelRouter(tmp_path, candidates=candidates)
+    decision = RoleDispatcher(router).resolve_role(AgentRoleName.EXPLORE)
+    assert decision.selected is None
+    assert dict(decision.rejected)["ollama-qwen3.5-9b"] == "tools_required"
