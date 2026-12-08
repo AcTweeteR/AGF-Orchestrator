@@ -434,13 +434,23 @@ class CodexAdapter:
         )
         if completed.returncode != 0:
             transport_error = "CODEX_PROCESS_FAILED"
-        elif transport_error is None and final_message is not None:
-            transport_error = None
+        quota_lines = [
+            line
+            for line in completed.stderr.splitlines()
+            if "usage limit" in line.casefold()
+            and ("hit your usage limit" in line.casefold() or "try again at" in line.casefold())
+        ]
+        stderr_summary = redact_secrets(completed.stderr)
+        if completed.returncode != 0 and quota_lines:
+            # Preserve the terminal service error even if MCP startup filled
+            # the ordinary diagnostic cap. Never treat it as an auth failure.
+            transport_error = "CODEX_QUOTA_EXHAUSTED"
+            stderr_summary = redact_secrets(quota_lines[-1], limit=1200)
         result = CodexProcessResult(
             summary,
             completed.returncode,
             redact_secrets(completed.stdout),
-            redact_secrets(completed.stderr),
+            stderr_summary,
             final_message=final_message,
             human_required=transport_error
             in {

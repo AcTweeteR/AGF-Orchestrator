@@ -877,6 +877,95 @@ class MissionStore:
                 self._insert_plan_tasks(conn, mission_id, tasks)
         return self.list_tasks(mission_id)
 
+    def insert_audit_repairs(
+        self, mission_id: str, parent_id: str, evidence_id: str, repairs: list[dict[str, Any]]
+    ) -> bool:
+        """Atomically insert bounded predecessor tasks, preserving the original DAG."""
+        if not repairs or len(repairs) > 24:
+            raise MissionStoreError("invalid bounded remediation plan")
+        now = _utc_now()
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            m = conn.execute(
+                "SELECT status FROM missions WHERE mission_id=?", (mission_id,)
+            ).fetchone()
+            parent = conn.execute(
+                "SELECT * FROM mission_tasks WHERE mission_id=? AND task_id=?",
+                (mission_id, parent_id),
+            ).fetchone()
+            if not m or m["status"] != MissionStatus.RUNNING.value or not parent:
+                return False
+            if parent["status"] not in (
+                MissionTaskStatus.PENDING.value,
+                MissionTaskStatus.IN_PROGRESS.value,
+            ):
+                return False
+            ev = conn.execute(
+                "SELECT details_json FROM mission_evidence WHERE mission_id=? "
+                "AND evidence_id=? AND kind='repository_audit' AND passed=1",
+                (mission_id, evidence_id),
+            ).fetchone()
+            if not ev or json.loads(ev["details_json"]).get("task_id") != parent_id:
+                raise MissionStoreError("audit remediation requires matching evidence")
+            prior = conn.execute(
+                "SELECT payload_json FROM mission_events WHERE mission_id=? "
+                "AND event_type='AUDIT_REPLAN'",
+                (mission_id,),
+            ).fetchall()
+            history = [json.loads(row[0]) for row in prior]
+            if any(row.get("evidence_id") == evidence_id for row in history):
+                return False
+            if sum(row.get("parent_id") == parent_id for row in history) >= 2:
+                return False
+            existing = {
+                row["task_id"]: set(json.loads(row["depends_on_json"]))
+                for row in conn.execute(
+                    "SELECT task_id,depends_on_json FROM mission_tasks WHERE mission_id=?",
+                    (mission_id,),
+                )
+            }
+            deps = sorted(existing[parent_id])
+            new_ids = [r["task_id"] for r in repairs]
+            if len(set(new_ids)) != len(new_ids) or any(t in existing for t in new_ids):
+                raise MissionStoreError("remediation task collision")
+            for r in repairs:
+                if not r["allowed_paths"]:
+                    raise MissionStoreError("remediation without explicit write scope")
+                conn.execute(
+                    """INSERT INTO mission_tasks
+                    (task_id,mission_id,title,description,status,depends_on_json,allowed_paths_json,attempt,updated_at)
+                    VALUES (?,?,?,?,?,?,?,?,?)""",
+                    (
+                        r["task_id"],
+                        mission_id,
+                        redact_secrets(r["title"]),
+                        redact_secrets(r["description"]),
+                        MissionTaskStatus.PENDING.value,
+                        json.dumps(deps),
+                        json.dumps(r["allowed_paths"]),
+                        0,
+                        now,
+                    ),
+                )
+            conn.execute(
+                """UPDATE mission_tasks SET depends_on_json=?,status=?,error=NULL,updated_at=?
+                WHERE mission_id=? AND task_id=?""",
+                (json.dumps(new_ids), MissionTaskStatus.PENDING.value, now, mission_id, parent_id),
+            )
+            conn.execute(
+                """INSERT INTO mission_events (mission_id,event_type,payload_json,created_at)
+                VALUES (?,?,?,?)""",
+                (
+                    mission_id,
+                    "AUDIT_REPLAN",
+                    json.dumps(
+                        {"parent_id": parent_id, "evidence_id": evidence_id, "repair_ids": new_ids}
+                    ),
+                    now,
+                ),
+            )
+        return True
+
     def upsert_task(
         self,
         mission_id: str,

@@ -86,19 +86,22 @@ def test_fail_closed_zero_cost_and_privacy_gate(tmp_path: Path) -> None:
 
 def test_shared_quota_group_and_escalation(tmp_path: Path) -> None:
     router = ModelRouter(tmp_path)
-    # TIER_2 selects local model first
+    # Text completion is not a repository tool harness. The actual choice
+    # can depend on locally installed and eligible tool agents.
     d1 = router.select(tier=TaskTier.TIER_2, require_tools=True)
     assert d1.selected is not None
-    assert d1.selected.quota_group == "local_ollama"
+    assert d1.selected.adapter in {"codex", "opencode"}
+    assert all(c.adapter in {"codex", "opencode"} for c in d1.fallback_chain)
+    assert dict(d1.rejected).get("ollama-qwen3.5-9b") == "tools_required"
 
     # Escalate after failure -> reaches higher tier (codex-cli / opencode-chatgpt)
     d2 = router.escalate(
         current_tier=TaskTier.TIER_2,
-        failed_provider_id=d1.selected.provider_id,
+        failed_provider_id="opencode-ollama-9b",
         require_tools=True,
     )
     assert d2.selected is not None
-    assert d2.selected.provider_id != d1.selected.provider_id
+    assert d2.selected.provider_id != "opencode-ollama-9b"
 
     # Exhausting chatgpt_plus via codex-cli blocks TIER_4
     codex = next(c for c in router.candidates if c.provider_id == "codex-cli")
