@@ -1147,15 +1147,21 @@ class AutonomousMissionEngine:
         pre_untracked = snapshot_untracked_files(repo_root)
         with tempfile.TemporaryDirectory(prefix="agf-test-isolated-") as tmp_dir:
             tmp_path = Path(tmp_dir)
+            isolated_home = tmp_path / "home"
+            isolated_home.mkdir(mode=0o700)
+            python_paths = [str(repo_root)]
+            if (repo_root / "src").is_dir():
+                python_paths.insert(0, str(repo_root / "src"))
             extra_env = {
+                "HOME": str(isolated_home),
+                "PYTHONNOUSERSITE": "1",
+                "PYTHONPATH": os.pathsep.join(python_paths),
                 "PYTHONDONTWRITEBYTECODE": "1",
                 "TMPDIR": str(tmp_path),
                 "TEMP": str(tmp_path),
                 "TMP": str(tmp_path),
                 "SQLITE_TMPDIR": str(tmp_path),
             }
-            if (repo_root / "src").is_dir():
-                extra_env["PYTHONPATH"] = str(repo_root / "src")
             sanitized_env = build_sanitized_env(extra_env)
 
             if self._is_ts_project(repo_root):
@@ -1303,6 +1309,22 @@ class AutonomousMissionEngine:
             target = validate_allowed_path(rel, repo_root, allowed_paths)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
+
+    @staticmethod
+    def _audit_compaction_failure(message: str) -> bool:
+        low = message.casefold()
+        return any(
+            marker in low
+            for marker in (
+                "exhausted the response budget",
+                "invalid audit evidence",
+                "audit batch lacks individual evidence",
+                "context length",
+                "context size",
+                "timed out",
+                "timeout",
+            )
+        )
 
     @staticmethod
     def _codex_failure(result) -> str:
@@ -2423,6 +2445,11 @@ class AutonomousMissionEngine:
                                 "latency_ms": round(latency_ms),
                             },
                         )
+                        compact_audit = (
+                            task_type == "repository_audit"
+                            and candidate.adapter in {"ollama", "lmstudio"}
+                            and self._audit_compaction_failure(exec_msg)
+                        )
                         action = self.router.record_outcome(
                             candidate,
                             success=False,
@@ -2430,7 +2457,29 @@ class AutonomousMissionEngine:
                             error_message=exec_msg,
                             task_type=task_type,
                             retried=(attempt > 1),
+                            transport_failure=not compact_audit,
                         )
+                        if compact_audit and provider_attempts[candidate.provider_id] < 3:
+                            # Shrink this read-only batch before changing provider.
+                            # The outer loop's bounded attempt counter drives the
+                            # chunk size; no completed coverage is discarded.
+                            compact_mode = True
+                            feedback = exec_msg
+                            last_error_summary = exec_msg[-500:]
+                            excluded.discard(candidate.provider_id)
+                            self.store.record_evidence(
+                                mission_id,
+                                kind="audit_compaction_retry",
+                                passed=True,
+                                summary="retry bounded audit fragment with reduced input",
+                                details={
+                                    "task_id": task.task_id,
+                                    "provider": candidate.provider_id,
+                                    "attempt": attempt,
+                                    "reason": exec_msg[-300:],
+                                },
+                            )
+                            continue
                         if action == RecoveryAction.COMPACT_AND_RETRY:
                             compact_mode = True
                             excluded.discard(candidate.provider_id)

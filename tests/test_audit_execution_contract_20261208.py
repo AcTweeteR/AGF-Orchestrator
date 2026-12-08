@@ -346,3 +346,33 @@ def test_local_audit_reference_contract(tmp_path, monkeypatch, line, expected):
         ev = next(e for e in s.list_evidence(m.mission_id) if e.kind == "repository_audit_batch")
         assert ev.details["inspected"][0]["quote"] == "return a+b"
         assert ev.details["inspected"][0]["citation_source"] == "engine_resolved_model_line"
+
+
+def test_audit_compaction_classifies_recoverable_content_failures():
+    classify = AutonomousMissionEngine._audit_compaction_failure
+    assert classify("Ollama exhausted the response budget")
+    assert classify("invalid audit evidence: citation outside scope")
+    assert classify("audit batch lacks individual evidence for 2 files")
+    assert not classify("subscription usage limit")
+    assert not classify("agent changed checkout HEAD; commits preserved")
+
+
+def test_project_tests_use_disposable_home_and_project_pythonpath(tmp_path, monkeypatch):
+    repo = repo_fixture(tmp_path)
+    (repo / "src").mkdir()
+    s = MissionStore(tmp_path / "state")
+    r = ModelRouter(tmp_path / "state")
+    seen = []
+
+    def run(cmd, *, cwd, env, **kwargs):
+        home = Path(env["HOME"])
+        assert home.is_dir() and home != Path.home()
+        assert home.parent in kwargs["allowed_write_dirs"]
+        assert env["PYTHONNOUSERSITE"] == "1"
+        assert env["PYTHONPATH"].split(__import__("os").pathsep) == [str(repo / "src"), str(repo)]
+        seen.append(home)
+        return SimpleNamespace(returncode=0, stdout="1 passed", stderr="")
+
+    monkeypatch.setattr("agf_orchestrator.mission_engine.run_sandboxed_subprocess", run)
+    assert AutonomousMissionEngine(s, r)._run_tests(repo)[0]
+    assert len(seen) == 1 and not seen[0].exists()
