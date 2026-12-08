@@ -316,3 +316,33 @@ def test_cleanup_preserves_unmerged_detached_commit(tmp_path):
     assert checkout.is_dir()
     assert "return a+b+1" in (checkout / "app.py").read_text()
     assert "return a+b+1" not in (repo / "app.py").read_text()
+
+
+@pytest.mark.parametrize("line, expected", [(2, True), (99, False), (0, False)])
+def test_local_audit_reference_contract(tmp_path, monkeypatch, line, expected):
+    repo = repo_fixture(tmp_path)
+    s = MissionStore(tmp_path / "state")
+    r = ModelRouter(tmp_path / "state")
+    m = s.create_mission(objective="Audit source", repository=str(repo), allowed_paths=["app.py"])
+    t = s.upsert_task(m.mission_id, task_id="t01", title="Audit", allowed_paths=["app.py"])
+    c = next(c for c in r.candidates if c.provider_id == "ollama-qwen3.5-9b")
+
+    def reply(model, prompt, **kwargs):
+        item = kwargs["response_schema"]["properties"]["inspected"]["items"]
+        assert "quote" not in item["required"]
+        return json.dumps(
+            {
+                "summary": "Inspected source",
+                "findings": [],
+                "limitations": [],
+                "inspected": [{"path": "app.py", "line": line}],
+            }
+        )
+
+    monkeypatch.setattr("agf_orchestrator.mission_engine._ollama_direct_complete", reply)
+    ok, detail = AutonomousMissionEngine(s, r)._audit_candidate(c, t, repo, "", 1)
+    assert ok == expected, detail
+    if ok:
+        ev = next(e for e in s.list_evidence(m.mission_id) if e.kind == "repository_audit_batch")
+        assert ev.details["inspected"][0]["quote"] == "return a+b"
+        assert ev.details["inspected"][0]["citation_source"] == "engine_resolved_model_line"

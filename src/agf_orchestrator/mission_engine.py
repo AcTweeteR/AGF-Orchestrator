@@ -1532,6 +1532,22 @@ class AutonomousMissionEngine:
                 "Do not claim a full repository audit."
             )
             if local:
+                # The local model selects references from a numbered source
+                # excerpt. The engine retrieves the exact quote itself.
+                # This avoids confusing imperfect transcription with fabrication.
+                local_schema = json.loads(json.dumps(schema))
+                for field in ("inspected", "findings"):
+                    item = local_schema["properties"][field]["items"]
+                    item["required"].remove("quote")
+                    del item["properties"]["quote"]
+                instructions = (
+                    prompt + "\nInspect the supplied numbered source segments only. "
+                    "For each inspected file select a relevant nonempty line by path and number. "
+                    "For every finding select the exact line that supports it; give a specific "
+                    "description of the defect, its impact and reproduction or validation method. "
+                    "Do not copy source quotes; the engine retrieves them by reference. "
+                    "Report limitations honestly; no claim of full repository coverage."
+                )
                 parts = []
                 for seg in segments:
                     rel = seg["path"]
@@ -1546,7 +1562,7 @@ class AutonomousMissionEngine:
                         candidate.model,
                         audit_prompt,
                         timeout=180,
-                        response_schema=schema,
+                        response_schema=local_schema,
                         num_ctx=16384,
                         num_predict=2048,
                     )
@@ -1555,7 +1571,7 @@ class AutonomousMissionEngine:
                         candidate.model,
                         audit_prompt,
                         timeout=180,
-                        response_schema=schema,
+                        response_schema=local_schema,
                         num_predict=2048,
                     )
             else:
@@ -1604,7 +1620,8 @@ class AutonomousMissionEngine:
                 if not isinstance(limitations, list) or not isinstance(report["summary"], str):
                     raise ValueError("invalid audit report")
                 for ref in inspected + findings:
-                    rel, line, quote = ref["path"], ref["line"], ref["quote"]
+                    rel, line = ref["path"], ref["line"]
+                    quote = ref.get("quote") if local else ref["quote"]
                     if (
                         rel not in visible
                         or not isinstance(line, int)
@@ -1616,6 +1633,15 @@ class AutonomousMissionEngine:
                     ):
                         raise ValueError("audit citation outside scope")
                     lines = (root / rel).read_text(encoding="utf-8", errors="replace").splitlines()
+                    if local and quote is None:
+                        # Bind the actual selected source location, not a quote
+                        # invented by the model. This validates the reference,
+                        # not the truth of the claimed defect.
+                        if not lines[line - 1].strip():
+                            raise ValueError("empty audit citation")
+                        ref["quote"] = lines[line - 1].strip()
+                        ref["citation_source"] = "engine_resolved_model_line"
+                        continue
                     exact = quote.strip()
                     if not exact:
                         raise ValueError("empty audit citation")
