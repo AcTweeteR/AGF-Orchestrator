@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from enum import IntEnum, StrEnum
 from pathlib import Path
 from typing import Any, Sequence
@@ -24,6 +25,21 @@ def infer_task_type(
     allowed_paths: Sequence[str] = (),
 ) -> str:
     """Classify a task into an evidence-routing task_type category."""
+    primary = title.casefold().strip()
+    if re.match(r"^(?:correct|repair|fix|corregir|reparar|solucionar)\b", primary):
+        return "bugfix_refactor"
+    # The task title, not incidental terms in a long inherited objective,
+    # determines the operation. Audits are not greenfield coding.
+    if re.search(
+        r"\b(audit|auditar|auditoría|auditoria|diagnose|diagnosticar|diagnóstico|diagnostico)\b",
+        primary,
+    ):
+        return "repository_audit"
+    if re.search(
+        r"^(?:conduct|perform|execute|realizar|ejecutar)?\s*(?:independent|independiente|final)?\s*(?:review|revisión|revision)\b",
+        primary,
+    ):
+        return "independent_review"
     paths_low = [p.lower() for p in allowed_paths]
     text_low = f"{title} {description}".lower()
     if any(p.endswith((".ts", ".tsx")) for p in paths_low) or "typescript" in text_low:
@@ -102,6 +118,12 @@ def classify_task_tier(
     low = (objective or "").lower()
     if risk_policy in {"critical", "security", "high"}:
         return TaskTier.TIER_4
+    if re.search(
+        r"\b(audit|auditar|auditoría|auditoria|diagnóstico|diagnostico|"
+        r"diagnose|deep review|revisión independiente|independent review)\b",
+        low,
+    ):
+        return TaskTier.TIER_3
     if (
         any(
             k in low
@@ -150,7 +172,7 @@ def default_zero_cost_candidates() -> list[ProviderCandidate]:
             max_tier=TaskTier.TIER_2,
             reasoning_score=0.72,
             coding_score=0.78,
-            tool_capable=True,
+            tool_capable=False,
             context_window=262144,
             privacy=PrivacyClass.LOCAL_ONLY,
             avg_latency_ms=1200.0,
@@ -167,7 +189,7 @@ def default_zero_cost_candidates() -> list[ProviderCandidate]:
             max_tier=TaskTier.TIER_3,
             reasoning_score=0.76,
             coding_score=0.72,
-            tool_capable=True,
+            tool_capable=False,
             context_window=40960,
             privacy=PrivacyClass.LOCAL_ONLY,
             avg_latency_ms=45000.0,
@@ -403,6 +425,50 @@ class ModelRouter:
         if m_min:
             val = float(m_min.group(1))
             return val * 60.0 if m_min.group(2).lower().startswith("m") else val
+        # Codex subscription CLI reports a wall-clock reset rather than a
+        # Retry-After header. Its display zone is not explicit: interpret the
+        # host's local zone with a conservative one-hour margin.
+        reset = re.search(
+            r"try again at\s+([A-Za-z]{3})\s+(\d{1,2})(?:st|nd|rd|th)?,\s+"
+            r"(\d{4})\s+(\d{1,2}):(\d{2})\s+(AM|PM)",
+            error_message,
+            re.IGNORECASE,
+        )
+        if reset:
+            months = {
+                name.casefold(): i
+                for i, name in enumerate(
+                    (
+                        "Jan",
+                        "Feb",
+                        "Mar",
+                        "Apr",
+                        "May",
+                        "Jun",
+                        "Jul",
+                        "Aug",
+                        "Sep",
+                        "Oct",
+                        "Nov",
+                        "Dec",
+                    ),
+                    1,
+                )
+            }
+            month, day, year, hour, minute, period = reset.groups()
+            try:
+                local_reset = datetime(
+                    int(year),
+                    months[month.casefold()],
+                    int(day),
+                    int(hour) % 12 + (12 if period.upper() == "PM" else 0),
+                    int(minute),
+                )
+                seconds = local_reset.timestamp() - time.time() + 3600
+                if 0 < seconds <= 7 * 86400:
+                    return seconds
+            except (KeyError, ValueError, OverflowError):
+                pass
         return None
 
     def suspend_quota_group(
@@ -1076,7 +1142,7 @@ def discover_local_candidates(
                     coding_score=(0.78 if is_coder else 0.74)
                     if is_larger
                     else (0.76 if is_coder else 0.72),
-                    tool_capable=True,
+                    tool_capable=False,
                     context_window=65536,
                     privacy=PrivacyClass.LOCAL_ONLY,
                     avg_latency_ms=18000.0 if is_larger else 2500.0,
@@ -1102,7 +1168,7 @@ def discover_local_candidates(
                     max_tier=TaskTier.TIER_3,
                     reasoning_score=0.75,
                     coding_score=0.78,
-                    tool_capable=True,
+                    tool_capable=False,
                     context_window=32768,
                     privacy=PrivacyClass.LOCAL_ONLY,
                     avg_latency_ms=4000.0,

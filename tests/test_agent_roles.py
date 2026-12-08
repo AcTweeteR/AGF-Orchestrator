@@ -20,7 +20,12 @@ def test_role_dispatcher_routing_and_anti_recursion(tmp_path: Path) -> None:
 
     explore_dec = disp.resolve_role(AgentRoleName.EXPLORE, depth=0)
     assert explore_dec.selected is not None
-    assert explore_dec.selected.quota_group == "local_ollama"
+    # Explore actually requires a tool harness. A direct text completion
+    # endpoint is not such a harness, regardless of the model's capabilities.
+    assert explore_dec.selected.adapter == "opencode"
+    assert explore_dec.selected.model.startswith("ollama/")
+    assert explore_dec.selected.tool_capable
+    assert all(c.tool_capable for c in explore_dec.fallback_chain)
 
     with pytest.raises(DelegationLoopError, match="exceeds max"):
         disp.resolve_role(AgentRoleName.LIBRARIAN, depth=3)
