@@ -376,3 +376,181 @@ def test_project_tests_use_disposable_home_and_project_pythonpath(tmp_path, monk
     monkeypatch.setattr("agf_orchestrator.mission_engine.run_sandboxed_subprocess", run)
     assert AutonomousMissionEngine(s, r)._run_tests(repo)[0]
     assert len(seen) == 1 and not seen[0].exists()
+
+
+def test_audit_limitations_distinguish_covered_scope_from_unknowns():
+    resolve = AutonomousMissionEngine._unresolved_audit_limitations
+    notes = [
+        {"kind": "BATCH_SCOPE", "description": "Other source segments not supplied"},
+        {"kind": "UNRESOLVED", "description": "Runtime behavior not confirmed"},
+        "Legacy unstructured caveat",
+        {"kind": "BATCH_SCOPE", "description": "Other source segments not supplied"},
+    ]
+    assert len(resolve(notes, ["later.py"])) == 3
+    assert resolve(notes, []) == ["Runtime behavior not confirmed", "Legacy unstructured caveat"]
+
+
+def test_audit_persists_scope_notes_without_permanent_block(tmp_path, monkeypatch):
+    repo = repo_fixture(tmp_path)
+    s = MissionStore(tmp_path / "state")
+    r = ModelRouter(tmp_path / "state")
+    m = s.create_mission(objective="Audit source", repository=str(repo), allowed_paths=["app.py"])
+    t = s.upsert_task(m.mission_id, task_id="t01", title="Audit", allowed_paths=["app.py"])
+    c = next(c for c in r.candidates if c.provider_id == "ollama-qwen3.5-9b")
+    monkeypatch.setattr(
+        "agf_orchestrator.mission_engine._ollama_direct_complete",
+        lambda *a, **kw: json.dumps(
+            {
+                "summary": "Inspected",
+                "findings": [],
+                "inspected": [{"path": "app.py", "line": 2}],
+                "limitations": [{"kind": "BATCH_SCOPE", "description": "No other source supplied"}],
+            }
+        ),
+    )
+    assert AutonomousMissionEngine(s, r)._audit_candidate(c, t, repo, "", 1)[0]
+    ev = next(e for e in s.list_evidence(m.mission_id) if e.kind == "repository_audit")
+    assert ev.details["limitations"] == []
+    assert ev.details["batch_limitations"][0]["kind"] == "BATCH_SCOPE"
+    assert ev.details["finding_status"] == "SOURCE_REFERENCED_CANDIDATES"
+
+
+@pytest.mark.parametrize(
+    "verdict, expected", [("PASS", "SUPPORTED"), ("FAIL", "REFUTED"), ("AMBIGUOUS", "UNRESOLVED")]
+)
+def test_audit_claim_is_independently_adjudicated(tmp_path, monkeypatch, verdict, expected):
+    from agf_orchestrator.review_pipeline import ReviewVerdict
+
+    repo = repo_fixture(tmp_path)
+    s = MissionStore(tmp_path / "state")
+    r = ModelRouter(tmp_path / "state")
+    m = s.create_mission(objective="Audit source", repository=str(repo), allowed_paths=["app.py"])
+    t = s.upsert_task(m.mission_id, task_id="t01", title="Audit", allowed_paths=["app.py"])
+    c = next(c for c in r.candidates if c.provider_id == "ollama-qwen3.5-9b")
+    independent = next(c for c in r.candidates if c.provider_id == "ollama-qwen3-14b")
+    monkeypatch.setattr(
+        "agf_orchestrator.mission_engine._ollama_direct_complete",
+        lambda *a, **kw: json.dumps(
+            {
+                "summary": "Candidate defect",
+                "inspected": [{"path": "app.py", "line": 2}],
+                "findings": [
+                    {"path": "app.py", "line": 2, "severity": "P1", "description": "Example claim"}
+                ],
+                "limitations": [],
+            }
+        ),
+    )
+    engine = AutonomousMissionEngine(s, r)
+
+    def assess(mission, prompt, ids, *, defer, approval_is_supported, excluded_models):
+        assert excluded_models == {c.model}
+        cid = next(iter(ids))
+        answer = ReviewVerdict(
+            "APPROVE",
+            (),
+            {
+                cid: {
+                    "criterion_id": cid,
+                    "verdict": verdict,
+                    "reason": "Independent assessment",
+                    "task_ids": [],
+                    "evidence": [
+                        {"path": "app.py", "line": 1, "quote": "def add(a,b):"}
+                        if verdict == "FAIL"
+                        else {"path": "app.py", "line": 2, "quote": "return a+b"}
+                    ],
+                }
+            },
+        )
+        assert approval_is_supported(answer)
+        return answer, "executed", independent, False
+
+    monkeypatch.setattr(engine, "_invoke_independent_reviewer", assess)
+    assert engine._audit_candidate(c, t, repo, "", 1)[0]
+    evidence = s.list_evidence(m.mission_id)
+    adjudication = next(e for e in evidence if e.kind == "repository_audit_adjudication")
+    aggregate = next(e for e in evidence if e.kind == "repository_audit")
+    assert adjudication.details["disposition"] == expected
+    assert len(aggregate.details["candidate_findings"]) == 1
+    assert len(aggregate.details["findings"]) == int(expected == "SUPPORTED")
+    assert bool(aggregate.details["limitations"]) == (expected == "UNRESOLVED")
+    assert aggregate.details["pending_adjudications"] == []
+
+
+def test_audit_claim_without_independent_review_is_not_repairable(tmp_path, monkeypatch):
+    repo = repo_fixture(tmp_path)
+    s = MissionStore(tmp_path / "state")
+    r = ModelRouter(tmp_path / "state")
+    m = s.create_mission(objective="Audit source", repository=str(repo), allowed_paths=["app.py"])
+    t = s.upsert_task(m.mission_id, task_id="t01", title="Audit", allowed_paths=["app.py"])
+    c = next(c for c in r.candidates if c.provider_id == "ollama-qwen3.5-9b")
+    monkeypatch.setattr(
+        "agf_orchestrator.mission_engine._ollama_direct_complete",
+        lambda *a, **kw: json.dumps(
+            {
+                "summary": "Candidate",
+                "inspected": [{"path": "app.py", "line": 2}],
+                "findings": [
+                    {"path": "app.py", "line": 2, "severity": "P0", "description": "Example claim"}
+                ],
+                "limitations": [],
+            }
+        ),
+    )
+    engine = AutonomousMissionEngine(s, r)
+    monkeypatch.setattr(
+        engine, "_invoke_independent_reviewer", lambda *a, **kw: (None, "offline", None, True)
+    )
+    assert engine._audit_candidate(c, t, repo, "", 1)[0]
+    aggregate = next(e for e in s.list_evidence(m.mission_id) if e.kind == "repository_audit")
+    assert aggregate.details["findings"] == []
+    assert aggregate.details["pending_adjudications"]
+    assert not engine._schedule_audit_repairs(m, t, repo, aggregate)
+    assert not engine._audit_candidate(c, t, repo, "", 1)[0]
+
+
+def test_audit_refutation_requires_counterevidence(tmp_path, monkeypatch):
+    from agf_orchestrator.review_pipeline import ReviewVerdict
+
+    repo = repo_fixture(tmp_path)
+    s = MissionStore(tmp_path / "state")
+    r = ModelRouter(tmp_path / "state")
+    m = s.create_mission(objective="Audit source", repository=str(repo), allowed_paths=["app.py"])
+    t = s.upsert_task(m.mission_id, task_id="t01", title="Audit", allowed_paths=["app.py"])
+    c = next(c for c in r.candidates if c.provider_id == "ollama-qwen3.5-9b")
+    independent = next(c for c in r.candidates if c.provider_id == "ollama-qwen3-14b")
+    claim = {
+        "claim_id": "example",
+        "path": "app.py",
+        "line": 2,
+        "quote": "return a+b",
+        "description": "The code has a defect which must be investigated independently.",
+        "severity": "P0",
+        "author_model": c.model,
+    }
+    engine = AutonomousMissionEngine(s, r)
+
+    def assess(mission, prompt, ids, *, defer, approval_is_supported, excluded_models):
+        answer = ReviewVerdict(
+            "APPROVE",
+            (),
+            {
+                "example": {
+                    "criterion_id": "example",
+                    "verdict": "FAIL",
+                    "reason": claim["description"],
+                    "task_ids": [],
+                    "evidence": [{"path": "app.py", "line": 2, "quote": "return a+b"}],
+                }
+            },
+        )
+        assert not approval_is_supported(answer)
+        return answer, "unsupported", independent, False
+
+    monkeypatch.setattr(engine, "_invoke_independent_reviewer", assess)
+    assert (
+        engine._adjudicate_audit_claim(m, t, claim, (repo / "app.py").read_text(), "baseline")
+        is None
+    )
+    assert not any(e.kind == "repository_audit_adjudication" for e in s.list_evidence(m.mission_id))
