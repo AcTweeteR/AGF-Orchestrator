@@ -330,6 +330,9 @@ def test_local_audit_reference_contract(tmp_path, monkeypatch, line, expected):
     def reply(model, prompt, **kwargs):
         item = kwargs["response_schema"]["properties"]["inspected"]["items"]
         assert "quote" not in item["required"]
+        assert item["properties"]["path"]["enum"] == ["app.py"]
+        assert item["properties"]["line"]["enum"] == [1, 2]
+        assert kwargs["response_schema"]["properties"]["inspected"]["minItems"] == 1
         return json.dumps(
             {
                 "summary": "Inspected source",
@@ -554,3 +557,40 @@ def test_audit_refutation_requires_counterevidence(tmp_path, monkeypatch):
         is None
     )
     assert not any(e.kind == "repository_audit_adjudication" for e in s.list_evidence(m.mission_id))
+
+
+def test_repeated_audit_content_failures_rotate_then_wait(tmp_path, monkeypatch):
+    from collections import Counter
+
+    from agf_orchestrator.mission_models import MissionStatus, MissionTaskStatus
+    from agf_orchestrator.recovery import RecoveryAction
+
+    repo = repo_fixture(tmp_path)
+    state = tmp_path / "state"
+    s = MissionStore(state)
+    candidates = [
+        c
+        for c in ModelRouter(state).candidates
+        if c.provider_id in {"ollama-qwen3.5-9b", "ollama-qwen3-14b"}
+    ]
+    assert len(candidates) == 2
+    r = ModelRouter(state, candidates=candidates)
+    m = s.create_mission(objective="Audit source", repository=str(repo), allowed_paths=["app.py"])
+    s.upsert_task(m.mission_id, task_id="t01", title="Audit source", allowed_paths=["app.py"])
+    calls = []
+    engine = AutonomousMissionEngine(s, r)
+
+    def fail(candidate, task, checkout, *args, **kwargs):
+        calls.append(candidate.provider_id)
+        return False, "invalid audit evidence: audit citation outside scope"
+
+    monkeypatch.setattr(engine, "_invoke_candidate", fail)
+    monkeypatch.setattr(r, "record_outcome", lambda *a, **kw: RecoveryAction.COMPACT_AND_RETRY)
+    result = engine.run_mission(m.mission_id)
+    assert result.final_status == MissionStatus.WAITING_FOR_PROVIDER.value
+    assert Counter(calls) == {c.provider_id: 3 for c in candidates}
+    assert s.get_task(m.mission_id, "t01").status == MissionTaskStatus.PENDING
+    es = s.list_evidence(m.mission_id)
+    assert len([e for e in es if e.kind == "audit_provider_rotation"]) == 2
+    assert not any(e.kind == "repository_audit_batch" for e in es)
+    assert s.latest_checkpoint(m.mission_id, stage="EXECUTION_RETRY").state_snapshot["count"] == 1
